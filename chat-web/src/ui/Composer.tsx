@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
 
+import { useAutosizeTextarea } from "@/client/use-autosize-textarea";
 import { useMentions } from "@/client/use-mentions";
 import { MentionSuggestions } from "@/ui/MentionSuggestions";
 
@@ -83,6 +84,7 @@ export function Composer({
   const [attachments, setAttachments] = useState<QueuedAttachment[]>([]);
   const [pending, startTransition] = useTransition();
   const textarea = useRef<HTMLTextAreaElement>(null);
+  useAutosizeTextarea(textarea, content);
   const mentions = useMentions({
     channelId,
     identity: expectedPubkey,

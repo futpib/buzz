@@ -105,6 +105,12 @@ the browser. A pass is not complete until it covers the checks below.
 
 ## Rendering
 
+- In channel and thread composers, type newlines and paste wrapped paragraphs:
+  the input must grow, cap at 280px or 35% of viewport height, then scroll with
+  the caret visible. Deleting text and a successful send shrink it; rejected
+  sends retain the multiline draft. Enter/Shift+Enter must not publish, while
+  Ctrl/Cmd+Enter sends the original line breaks. Resize the desktop thread
+  panel and test a short phone viewport: text reflows and Send stays visible.
 - Check desktop and phone viewports in light and dark system schemes.
 - With a thread open on desktop, resize its panel with both pointer drag and
   keyboard arrows. Require bounded channel/thread widths, persistence across a

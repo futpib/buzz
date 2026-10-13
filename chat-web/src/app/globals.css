@@ -1638,8 +1638,10 @@ a {
 
 .composer textarea {
   width: 100%;
+  min-width: 0;
   min-height: 28px;
-  max-height: 150px;
+  max-height: min(280px, 35dvh);
+  overflow-y: auto;
   resize: none;
   border: 0;
   outline: 0;

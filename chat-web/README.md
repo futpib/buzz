@@ -121,6 +121,11 @@ loads targets and their edit/deletion closure and resolves nested-thread links.
 Live catch-up always emits a fresh snapshot, even on a quiet channel; a linked
 thread row centers when it first arrives, without recentering subsequent updates.
 
+Channel, thread, and forum composers grow with multiline and wrapped drafts,
+up to 280px or 35% of the viewport height, then scroll internally. Deleting text
+or sending shrinks the input again; resizing the thread panel reflows it.
+Enter inserts a newline and Ctrl/Cmd+Enter sends.
+
 Channel, thread, and forum composers and the message editor support member
 mentions. Type `@` to search the current channel roster; choose with touch,
 click, Enter, or Tab, move with the arrow keys, and dismiss with Escape.
