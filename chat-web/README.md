@@ -110,7 +110,7 @@ labeled fields while preserving rich cell content. The full-screen reader has
 sticky headers and an optional frozen first column. Its view changes leave the
 inline view and conversation position intact; Close or Escape restores focus.
 Selections last while the table is mounted. Index previews retain the full
-message, use the available width, and collapse at a viewport-relative height.
+message, use the available width, and show a compact four-line preview.
 Show more / Show less expands long messages in place, including tables, code,
 and media, across Inbox, Activity, Threads, Sent, search, and pins.
 On mobile, inline tables use the conversation's full width: a scrollable leading

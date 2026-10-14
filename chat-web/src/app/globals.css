@@ -3564,8 +3564,10 @@ button.reaction:disabled {
 
 /* Index previews use the available width and retain expandable full content. */
 .message-surface-body {
-  max-height: clamp(12rem, 35dvh, 28rem);
+  max-height: 6em;
   overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .message-surface-body-expanded {
   max-height: none;

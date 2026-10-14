@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ChannelView } from "@/server/types";
 import { MessageBody } from "@/ui/MessageBody";
 
-/** Keep the full message; constrain by available height, never character count. */
+/** Four-line previews use the row width; full content is available on demand. */
 export function ExpandableMessageBody({
   channels,
   content,
@@ -42,7 +42,17 @@ export function ExpandableMessageBody({
       <div
         className={`message-surface-body${expanded ? " message-surface-body-expanded" : ""}`}
         id={id}
-        onFocusCapture={() => setExpanded(true)}
+        onFocusCapture={(event) => {
+          const element = event.currentTarget;
+          const target = event.target.getBoundingClientRect();
+          const visible = element.getBoundingClientRect();
+          // Reveal clipped controls reached by keyboard, but leave a preview
+          // compact when a visible link or control receives focus.
+          if (element.scrollTop > 0 || target.bottom > visible.bottom + 1) {
+            setExpanded(true);
+            element.scrollTop = 0;
+          }
+        }}
         ref={container}
       >
         <div ref={body}>
