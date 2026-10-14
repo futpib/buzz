@@ -110,6 +110,8 @@ the browser. A pass is not complete until it covers the checks below.
   and after, including after reload. Cover channel/thread, Threads, Sent and
   pinned badges, touch, rapid repeated clicks, and a rejected write followed by
   retry. Adding/removing/adding within one second must create a fresh event ID.
+- Repeat signing on the actual HTTP LAN hostname with `isSecureContext === false`.
+  Loopback origins are treated as secure and cannot prove HTTP LAN compatibility.
 - In channel and thread composers, type newlines and paste wrapped paragraphs:
   the input must grow, cap at 280px or 35% of viewport height, then scroll with
   the caret visible. Deleting text and a successful send shrink it; rejected

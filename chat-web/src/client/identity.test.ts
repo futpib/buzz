@@ -62,6 +62,26 @@ test("nested browser replies carry canonical root and parent markers", () => {
   ]);
 });
 
+test("reaction signing works on HTTP origins without crypto.randomUUID", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  const getRandomValues = crypto.getRandomValues.bind(crypto);
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    value: { getRandomValues },
+  });
+  try {
+    const first = makeReactionEvent(credential, "a".repeat(64), "👍", 100);
+    const second = makeReactionEvent(credential, "a".repeat(64), "👍", 100);
+    assert.ok(verifyEvent(first));
+    assert.ok(verifyEvent(second));
+    assert.notEqual(first.id, second.id);
+    assert.match(first.tags[1][1], /^[0-9a-f]{32}$/);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "crypto", descriptor);
+    else Reflect.deleteProperty(globalThis, "crypto");
+  }
+});
+
 test("browser message actions match Android's signed relay shapes", () => {
   const createdAt = 1_700_000_000;
   const channelId = "90db6dbb-a9f1-4c04-a4bb-eb5d2beec82b";

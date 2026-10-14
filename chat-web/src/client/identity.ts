@@ -172,7 +172,12 @@ export function makeReactionEvent(
       // Add/remove/add within one second must not reuse a deleted event ID.
       tags: actionTags(credential, [
         ["e", targetId],
-        ["client_nonce", crypto.randomUUID()],
+        [
+          "client_nonce",
+          Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+            byte.toString(16).padStart(2, "0"),
+          ).join(""),
+        ],
       ]),
       content: value,
     },
