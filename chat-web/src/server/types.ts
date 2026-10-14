@@ -109,6 +109,7 @@ export type InboxCategory = "mention" | "needs_action" | "thread";
 
 /** Read coordinates for each update, including updates hidden by grouping. */
 export type ReadableUpdateView = {
+  rootId?: string | null;
   id: string;
   channelId: string | null;
   threadId: string | null;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { useVisibleRead } from "@/client/use-visible-read";
 import type { ChannelView } from "@/server/types";
 import { MessageBody } from "@/ui/MessageBody";
 
@@ -8,15 +9,26 @@ import { MessageBody } from "@/ui/MessageBody";
 export function ExpandableMessageBody({
   channels,
   content,
+  onRead,
+  readReady = true,
+  readId,
 }: {
   channels: ChannelView[];
   content: string;
+  onRead?: (visibleSince: number) => void;
+  readReady?: boolean;
+  readId?: string;
 }) {
   const id = useId();
   const container = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
+  const readElement = useVisibleRead(
+    readId ?? content,
+    expanded && readReady,
+    onRead,
+  );
 
   useEffect(() => {
     const element = container.current;
@@ -38,7 +50,7 @@ export function ExpandableMessageBody({
   }, [expanded]);
 
   return (
-    <div className="expandable-message">
+    <section className="expandable-message" ref={readElement}>
       <div
         className={`message-surface-body${expanded ? " message-surface-body-expanded" : ""}`}
         id={id}
@@ -70,6 +82,6 @@ export function ExpandableMessageBody({
           {expanded ? "Show less" : "Show more"}
         </button>
       ) : null}
-    </div>
+    </section>
   );
 }

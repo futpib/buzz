@@ -16,7 +16,7 @@ const base: NavigationSnapshot = {
   version: 1,
   clientId: "web-test",
   readContexts: { channel: 10 },
-  forcedUnread: {},
+  readOverrides: {},
   stars: {},
   mutes: {},
   sections: [],
@@ -98,22 +98,22 @@ test("mute suppresses general badges but preserves priority alerts", () => {
   assert.equal(meta.starred, true);
 });
 
-test("channel markers do not swallow unread thread replies", () => {
+test("channel markers from other clients cover their older thread replies", () => {
   const snapshot: NavigationSnapshot = {
     ...base,
     readContexts: { channel: 20 },
   };
   const channel = navigationMetaForChannel(snapshot, "channel");
   const thread = navigationUnreadForThread(snapshot, "a".repeat(64));
-  assert.equal(channel.unreadCount, 1);
-  assert.equal(channel.firstUnreadId, "c".repeat(64));
-  assert.equal(thread.unreadCount, 1);
+  assert.equal(channel.unreadCount, 0);
+  assert.equal(channel.firstUnreadId, null);
+  assert.equal(thread.unreadCount, 0);
 });
 
 test("marking a channel read advances its roots and every thread", () => {
   const readContexts = navigationReadContextsForChannel(base, "channel");
-  assert.equal(readContexts.channel, 11);
-  assert.equal(readContexts[`thread:${"a".repeat(64)}`], 12);
+  assert.equal(readContexts.channel, 12);
+  assert.equal(readContexts[`thread:${"a".repeat(64)}`], undefined);
   assert.equal(
     navigationMetaForChannel({ ...base, readContexts }, "channel").unreadCount,
     0,
@@ -203,13 +203,13 @@ test("reading a parent thread does not consume a nested branch", () => {
   };
   const snapshot = {
     ...base,
-    readContexts: { [`thread:${updates[0].id}`]: 20 },
+    readContexts: navigationReadContextsForUpdates(base, [updates[1]]),
   };
   assert.deepEqual(navigationUnreadUpdates(snapshot, [updates[1], nested]), [
     nested,
   ]);
   const read = navigationReadContextsForUpdates(snapshot, [nested]);
-  assert.equal(read[`thread:${updates[0].id}`], 20);
+  assert.equal(read[`thread:${updates[0].id}`], undefined);
   assert.equal(read["msg:nested"], 13);
 });
 
@@ -218,7 +218,7 @@ test("explicit channel Mark read includes Inbox updates outside the recent candi
     ...updates[1],
     id: "older",
     threadId: "old-branch",
-    createdAt: 5,
+    createdAt: 15,
   };
   const item = {
     id: older.id,
@@ -227,7 +227,7 @@ test("explicit channel Mark read includes Inbox updates outside the recent candi
     threadId: older.threadId,
     author: base.candidates[0].author,
     content: "old mention",
-    createdAt: 5,
+    createdAt: 15,
     categories: ["mention" as const],
     itemCount: 1,
     updates: [older],
@@ -241,11 +241,32 @@ test("explicit channel Mark read includes Inbox updates outside the recent candi
 test("a manual unread message cannot override reading a different conversation", () => {
   const snapshot = {
     ...base,
-    forcedUnread: { channel: updates[0].id },
+    readOverrides: {
+      [updates[0].id]: { unread: true, changedAt: 1, channelId: "channel" },
+    },
     readContexts: navigationReadContextsForUpdates(base, updates),
   };
   assert.deepEqual(
     navigationUnreadUpdates(snapshot, updates).map((item) => item.id),
     [updates[0].id],
+  );
+});
+
+test("a shared whole-thread frontier covers nested replies while newer replies remain unread", () => {
+  const nested = {
+    ...updates[1],
+    id: "nested",
+    threadId: "branch",
+    rootId: updates[0].id,
+    createdAt: 13,
+  };
+  const snapshot = {
+    ...base,
+    readContexts: { [`thread:${updates[0].id}`]: 13 },
+  };
+  assert.deepEqual(navigationUnreadUpdates(snapshot, [nested]), []);
+  assert.equal(
+    navigationUnreadUpdates(snapshot, [{ ...nested, createdAt: 14 }]).length,
+    1,
   );
 });

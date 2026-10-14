@@ -3,6 +3,7 @@
 import { History, LoaderCircle, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useWorkspaceNavigation } from "@/client/workspace-navigation";
 import { fetchView } from "@/client/fetch-view";
 import { startViewRefresh } from "@/client/view-refresh";
 
@@ -40,10 +41,14 @@ export function SearchResult({
   channels,
   onOpen,
   result,
+  onRead,
+  readReady,
 }: {
   channels: ChannelView[];
   onOpen: () => void;
   result: SearchResultView;
+  onRead?: (visibleSince: number) => void;
+  readReady?: boolean;
 }) {
   const href = `/channels/${result.channelId}?${new URLSearchParams({
     thread: result.threadId,
@@ -52,10 +57,13 @@ export function SearchResult({
   return (
     <li>
       <MessageSurfaceCard
+        readId={result.id}
         articleProps={{
           className: "search-result",
           "data-search-id": result.id,
         }}
+        onRead={onRead}
+        readReady={readReady}
         author={result.author}
         channels={channels}
         compact
@@ -81,6 +89,7 @@ export function SearchDialog({
   close: () => void;
   viewerPubkey: string;
 }) {
+  const navigation = useWorkspaceNavigation(viewerPubkey, channels);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResultView[]>([]);
   const [searched, setSearched] = useState(false);
@@ -306,6 +315,23 @@ export function SearchDialog({
                     key={result.id}
                     onOpen={() => remember(query)}
                     result={result}
+                    readReady={navigation.snapshot.ready}
+                    onRead={(visibleSince) => {
+                      if (navigation.snapshot.ready)
+                        navigation.controller.markObservedRead(
+                          {
+                            id: result.id,
+                            channelId: result.channelId,
+                            threadId:
+                              result.threadId === result.id
+                                ? null
+                                : result.threadId,
+                            createdAt: result.createdAt,
+                            isOwn: result.isOwn,
+                          },
+                          visibleSince,
+                        );
+                    }}
                   />
                 ))}
               </ul>

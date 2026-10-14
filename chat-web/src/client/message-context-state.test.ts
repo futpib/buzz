@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  isMessageForcedUnread,
-  isThreadFollowed,
-  setMessageForcedUnread,
-  setThreadFollowed,
-} from "./message-context-state";
+import { isThreadFollowed, setThreadFollowed } from "./message-context-state";
 
 class MemoryStorage implements Storage {
   readonly values = new Map<string, string>();
@@ -30,7 +25,7 @@ class MemoryStorage implements Storage {
   }
 }
 
-test("forced unread and thread follows persist by identity", () => {
+test("thread follows persist by identity", () => {
   const session = new MemoryStorage();
   const local = new MemoryStorage();
   Object.defineProperty(globalThis, "sessionStorage", {
@@ -44,12 +39,6 @@ test("forced unread and thread follows persist by identity", () => {
 
   const alice = "a".repeat(64);
   const bob = "b".repeat(64);
-  assert.equal(setMessageForcedUnread(alice, "message", true), true);
-  assert.equal(isMessageForcedUnread(alice, "message"), true);
-  assert.equal(isMessageForcedUnread(bob, "message"), false);
-  assert.equal(setMessageForcedUnread(alice, "message", false), false);
-  assert.equal(isMessageForcedUnread(alice, "message"), false);
-
   assert.equal(setThreadFollowed(alice, "thread", true), true);
   assert.equal(isThreadFollowed(alice, "thread"), true);
   assert.equal(isThreadFollowed(bob, "thread"), false);

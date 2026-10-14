@@ -30,8 +30,18 @@ Inbox badges count unread conversations in the same projected feed displayed by
 Inbox. Each grouped row retains read coordinates for every update, so an older
 unread update cannot disappear behind a newer read one. Inbox and Activity show
 explicit unread labels and Mark read controls; Inbox also has an Unread only
-filter. Opening a channel or branch marks its loaded messages read without
-consuming replies in unopened branches. Threads includes unread root messages
+filter. Channel and thread messages are marked read after they are visible for half a
+second in an active tab. Live arrivals and newly loaded history follow the same
+path; hidden tabs, covered rows, and unopened branches do not count as reads.
+Expanding a preview in Inbox, Activity, Threads, search, or pins records the
+shown message when visible, without consuming other updates in its group.
+A single per-identity navigation store owns read markers and manual unread
+intents across all web surfaces. Legacy per-row flags are retired; tab updates
+merge monotonically and manual intents retain ordering so stale writes cannot
+resurrect unread flags. Manual unread intents are browser-local; encrypted
+NIP-RS frontiers synchronize reads with other clients, including inherited
+channel and whole-thread frontiers. Visible tabs refresh markers on return,
+network recovery, and periodically if live delivery stalls. Threads includes unread root messages
 and links to the branch containing the first unread update. Read markers remain
 shared with the existing encrypted navigation preference outbox.
 

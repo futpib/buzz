@@ -9,6 +9,12 @@ import {
   signingIdentitySignal,
 } from "@/client/identity";
 import { responseError, restoreBrowserSession } from "@/client/browser-session";
+import {
+  mergeReadContexts,
+  mergeReadOverrides,
+  updateIsUnread,
+  type ReadOverride,
+} from "@/client/read-state";
 import { PreferencePublisher } from "@/client/preference-publisher";
 import { readStatePayloads } from "@/client/read-state-payload";
 export { navigationPublishRetryDelay } from "@/client/preference-publisher";
@@ -34,7 +40,7 @@ type StoredNavigation = {
   version: 1;
   clientId: string;
   readContexts: Record<string, number>;
-  forcedUnread: Record<string, string>;
+  readOverrides?: Record<string, ReadOverride>;
   stars: Record<string, ToggleEntry>;
   mutes: Record<string, ToggleEntry>;
   sections: NavigationSection[];
@@ -67,7 +73,7 @@ const EMPTY: NavigationSnapshot = {
   version: 1,
   clientId: "pending",
   readContexts: {},
-  forcedUnread: {},
+  readOverrides: {},
   stars: {},
   mutes: {},
   sections: [],
@@ -180,6 +186,37 @@ function parsePendingPublishes(value: unknown, clientId: string): string[] {
   ].sort();
 }
 
+function parseReadOverrides(
+  value: unknown,
+  legacy?: unknown,
+): Record<string, ReadOverride> {
+  const result: Record<string, ReadOverride> = {};
+  if (record(value))
+    for (const [id, item] of Object.entries(value)) {
+      if (
+        record(item) &&
+        typeof item.unread === "boolean" &&
+        typeof item.changedAt === "number" &&
+        Number.isFinite(item.changedAt) &&
+        (typeof item.channelId === "string" || item.channelId === null)
+      ) {
+        result[id] = {
+          unread: item.unread,
+          changedAt: item.changedAt,
+          channelId: item.channelId,
+        };
+      }
+    }
+  // The navigation override was authoritative in the previous UI. Do not
+  // resurrect the obsolete per-row flags, which could survive a later read.
+  if (!record(value) && record(legacy))
+    for (const [channelId, id] of Object.entries(legacy)) {
+      if (typeof id === "string")
+        result[id] = { unread: true, changedAt: Date.now(), channelId };
+    }
+  return result;
+}
+
 function readLocal(pubkey: string): StoredNavigation {
   const fallback: StoredNavigation = {
     ...EMPTY,
@@ -198,7 +235,10 @@ function readLocal(pubkey: string): StoredNavigation {
       version: 1,
       clientId,
       readContexts: parseReadContexts(parsed.readContexts),
-      forcedUnread: parseAssignments(parsed.forcedUnread),
+      readOverrides: parseReadOverrides(
+        parsed.readOverrides,
+        parsed.forcedUnread,
+      ),
       stars: parseToggleEntries(parsed.stars),
       mutes: parseToggleEntries(parsed.mutes),
       sections: parseSections(parsed.sections),
@@ -233,23 +273,7 @@ export function navigationUpdateUnread(
   snapshot: NavigationSnapshot,
   update: ReadableUpdateView,
 ): boolean {
-  if (update.isOwn) return false;
-  const forcedId = update.channelId
-    ? snapshot.forcedUnread[update.channelId]
-    : null;
-  // Mark unread belongs to that message. A channel-wide range override would
-  // make Mark read on a different Inbox conversation ineffective.
-  if (update.id === forcedId) return true;
-  const readAt = Math.max(
-    !update.threadId && update.channelId
-      ? (snapshot.readContexts[update.channelId] ?? 0)
-      : 0,
-    snapshot.readContexts[`msg:${update.id}`] ?? 0,
-    update.threadId
-      ? (snapshot.readContexts[`thread:${update.threadId}`] ?? 0)
-      : 0,
-  );
-  return update.createdAt > readAt;
+  return updateIsUnread(snapshot, update);
 }
 
 function candidateCoordinate(
@@ -365,19 +389,22 @@ export function navigationReadContextsForChannel(
   ];
   for (const update of updates) {
     if (update.channelId !== channelId) continue;
-    const key = update.threadId ? `thread:${update.threadId}` : channelId;
-    readContexts[key] = Math.max(readContexts[key] ?? 0, update.createdAt);
+    readContexts[channelId] = Math.max(
+      readContexts[channelId] ?? 0,
+      update.createdAt,
+    );
   }
   return readContexts;
 }
 
-class NavigationController {
+export class NavigationController {
   private listeners = new Set<() => void>();
   private channels: ChannelView[] = [];
   private source: EventSource | null = null;
   private started = false;
   private bootstrapAttempt = 0;
-  private initialReadStateSeeded = false;
+  private bootstrapping = false;
+  private refreshTimer: ReturnType<typeof setInterval> | undefined;
   private publisher: PreferencePublisher;
   private publishCreatedAt = new Map<string, number>();
   private pendingCoordinates: Set<string>;
@@ -420,7 +447,21 @@ class NavigationController {
   }
 
   private commit(next: Partial<NavigationSnapshot>, persist = true) {
-    this.snapshot = { ...this.snapshot, ...next };
+    const local = persist ? readLocal(this.pubkey) : this.snapshot;
+    this.snapshot = {
+      ...this.snapshot,
+      ...next,
+      readContexts: mergeReadContexts(
+        this.snapshot.readContexts,
+        local.readContexts,
+        next.readContexts ?? {},
+      ),
+      readOverrides: mergeReadOverrides(
+        this.snapshot.readOverrides,
+        local.readOverrides,
+        next.readOverrides,
+      ),
+    };
     if (persist) {
       try {
         const {
@@ -434,6 +475,9 @@ class NavigationController {
           storageKey(this.pubkey),
           JSON.stringify(stored),
         );
+        window.localStorage.removeItem?.(
+          `buzz.message-unread.v1:${this.pubkey}`,
+        );
       } catch {
         // Navigation remains usable for the current tab when storage is denied.
       }
@@ -444,20 +488,78 @@ class NavigationController {
   start() {
     if (this.started) return;
     this.started = true;
-    window.addEventListener("online", this.retryPending);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") this.retryPending();
-    });
+    window.addEventListener("online", this.onResume);
+    window.addEventListener("storage", this.onStorage);
+    document.addEventListener("visibilitychange", this.onResume);
+    this.refreshTimer = setInterval(this.onResume, 30_000);
     void this.bootstrap();
   }
+
+  private onResume = () => {
+    if (document.visibilityState !== "visible") return;
+    this.retryPending();
+    void this.bootstrap();
+  };
+
+  dispose() {
+    this.started = false;
+    clearInterval(this.refreshTimer);
+    this.source?.close();
+    this.publisher.dispose();
+    window.removeEventListener("online", this.onResume);
+    window.removeEventListener("storage", this.onStorage);
+    document.removeEventListener("visibilitychange", this.onResume);
+  }
+
+  private onStorage = (event: StorageEvent) => {
+    if (event.key !== storageKey(this.pubkey) || !event.newValue) return;
+    const before = JSON.stringify([
+      this.snapshot.readContexts,
+      this.snapshot.readOverrides,
+    ]);
+    const local = readLocal(this.pubkey);
+    const contexts = mergeReadContexts(
+      this.snapshot.readContexts,
+      local.readContexts,
+    );
+    const overrides = mergeReadOverrides(
+      this.snapshot.readOverrides,
+      local.readOverrides,
+    );
+    const joined = JSON.stringify([contexts, overrides]);
+    const stored = JSON.stringify([local.readContexts, local.readOverrides]);
+    if (before === joined && stored === joined) return;
+    this.commit(
+      {
+        ...local,
+        clientId: this.snapshot.clientId,
+        pendingPublishes: this.snapshot.pendingPublishes,
+        readContexts: contexts,
+        readOverrides: overrides,
+      },
+      false,
+    );
+    // Repair a concurrent stale write, but never echo an already joined state.
+    if (joined !== stored)
+      this.schedulePublish(`read-state:${this.snapshot.clientId}`);
+  };
 
   retryPending = () => this.publisher.retry();
 
   private async bootstrap() {
+    if (this.bootstrapping) return;
+    this.bootstrapping = true;
     try {
-      const response = await fetch("/api/navigation", {
-        cache: "no-store",
-      });
+      const get = () =>
+        fetch("/api/navigation", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(30_000),
+        });
+      let response = await get();
+      if (response.status === 401) {
+        await restoreBrowserSession(this.pubkey);
+        response = await get();
+      }
       if (response.status === 401) {
         window.location.assign(
           `/login?next=${encodeURIComponent(location.pathname + location.search)}`,
@@ -469,7 +571,8 @@ class NavigationController {
         (await response.json()) as NavigationWorkspaceView,
       );
       this.bootstrapAttempt = 0;
-      this.connectLive();
+      if (!this.source || this.source.readyState === EventSource.CLOSED)
+        this.connectLive();
       this.retryPending();
     } catch (error) {
       this.commit({
@@ -486,6 +589,8 @@ class NavigationController {
           Math.min(8_000, 1_000 * 2 ** (this.bootstrapAttempt - 1)),
         );
       }
+    } finally {
+      this.bootstrapping = false;
     }
   }
 
@@ -554,45 +659,6 @@ class NavigationController {
     ]
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
       .slice(-MAX_CANDIDATES);
-    let seededReadState = false;
-    if (
-      !this.initialReadStateSeeded &&
-      Object.keys(readContexts).length === 0
-    ) {
-      for (const channel of this.channels) {
-        if (readContexts[channel.id] === undefined) {
-          const latestRoot = candidates
-            .filter(
-              (candidate) =>
-                candidate.channelId === channel.id && !candidate.rootId,
-            )
-            .at(-1);
-          if (latestRoot) {
-            readContexts[channel.id] = latestRoot.createdAt;
-            seededReadState = true;
-          }
-        }
-      }
-      const threadIds = new Set(
-        candidates.flatMap((candidate) =>
-          candidate.rootId ? [candidate.parentId ?? candidate.rootId] : [],
-        ),
-      );
-      for (const rootId of threadIds) {
-        const key = `thread:${rootId}`;
-        if (readContexts[key] !== undefined) continue;
-        const latestReply = candidates
-          .filter(
-            (candidate) => (candidate.parentId ?? candidate.rootId) === rootId,
-          )
-          .at(-1);
-        if (latestReply) {
-          readContexts[key] = latestReply.createdAt;
-          seededReadState = true;
-        }
-      }
-      this.initialReadStateSeeded = true;
-    }
     this.commit({
       candidates,
       readContexts,
@@ -605,9 +671,6 @@ class NavigationController {
       ready: true,
       error: this.pendingCoordinates.size === 0 ? null : this.snapshot.error,
     });
-    if (seededReadState) {
-      this.schedulePublish(`read-state:${this.snapshot.clientId}`);
-    }
   }
 
   private connectLive() {
@@ -627,6 +690,14 @@ class NavigationController {
         (event as MessageEvent<string>).data,
       ) as NavigationCandidateView;
       this.notify(candidate);
+    });
+    source.addEventListener("status", (event) => {
+      const status = JSON.parse((event as MessageEvent<string>).data);
+      if (status.state === "degraded")
+        this.commit(
+          { error: status.message ?? "Read state sync is reconnecting" },
+          false,
+        );
     });
     source.onerror = () => {
       if (source.readyState === EventSource.CLOSED) {
@@ -758,14 +829,29 @@ class NavigationController {
     }
   }
 
-  markChannelRead(channelId: string) {
-    const readContexts = navigationReadContextsForChannel(
-      this.snapshot,
-      channelId,
+  private nextReadChange() {
+    const stored = readLocal(this.pubkey);
+    return Math.max(
+      Date.now(),
+      ...Object.values(
+        mergeReadOverrides(this.snapshot.readOverrides, stored.readOverrides),
+      ).map((entry) => entry.changedAt + 1),
     );
-    const forcedUnread = { ...this.snapshot.forcedUnread };
-    delete forcedUnread[channelId];
-    this.commit({ readContexts, forcedUnread });
+  }
+
+  markChannelRead(channelId: string) {
+    const readOverrides = mergeReadOverrides(
+      this.snapshot.readOverrides,
+      readLocal(this.pubkey).readOverrides,
+    );
+    const changedAt = this.nextReadChange();
+    for (const [id, entry] of Object.entries(readOverrides))
+      if (entry.channelId === channelId)
+        readOverrides[id] = { ...entry, unread: false, changedAt };
+    this.commit({
+      readContexts: navigationReadContextsForChannel(this.snapshot, channelId),
+      readOverrides,
+    });
     this.schedulePublish(`read-state:${this.snapshot.clientId}`);
   }
 
@@ -775,72 +861,82 @@ class NavigationController {
         (candidate) => candidate.channelId === channelId && !candidate.isOwn,
       )
       .at(-1);
-    if (!latest) return;
-    this.commit({
-      forcedUnread: { ...this.snapshot.forcedUnread, [channelId]: latest.id },
-    });
+    if (latest) this.markMessageUnread(channelId, latest.id);
   }
 
   markMessageUnread(channelId: string, messageId: string) {
-    if (
-      !this.snapshot.candidates.some(
-        (candidate) =>
-          candidate.channelId === channelId &&
-          candidate.id === messageId &&
-          !candidate.isOwn,
-      )
-    ) {
-      return;
-    }
     this.commit({
-      forcedUnread: { ...this.snapshot.forcedUnread, [channelId]: messageId },
+      readOverrides: {
+        ...this.snapshot.readOverrides,
+        [messageId]: {
+          unread: true,
+          changedAt: this.nextReadChange(),
+          channelId,
+        },
+      },
     });
+  }
+
+  markObservedRead(update: ReadableUpdateView, visibleSince: number) {
+    const override = mergeReadOverrides(
+      this.snapshot.readOverrides,
+      readLocal(this.pubkey).readOverrides,
+    )[update.id];
+    // A manual Mark unread during this viewing session must stay unread.
+    if (override?.unread && override.changedAt >= visibleSince) return;
+    this.markUpdatesRead([update]);
   }
 
   markUpdatesRead(updates: ReadableUpdateView[]) {
-    const forcedUnread = { ...this.snapshot.forcedUnread };
-    for (const update of updates) {
-      if (update.channelId && forcedUnread[update.channelId] === update.id)
-        delete forcedUnread[update.channelId];
-    }
+    const local = readLocal(this.pubkey);
+    const state = {
+      ...this.snapshot,
+      readContexts: mergeReadContexts(
+        this.snapshot.readContexts,
+        local.readContexts,
+      ),
+      readOverrides: mergeReadOverrides(
+        this.snapshot.readOverrides,
+        local.readOverrides,
+      ),
+    };
+    const changed = updates.filter(
+      (update) => !update.isOwn && navigationUpdateUnread(state, update),
+    );
+    if (!changed.length) return;
+    const readOverrides = state.readOverrides;
+    const changedAt = this.nextReadChange();
+    for (const update of changed)
+      if (readOverrides[update.id])
+        readOverrides[update.id] = {
+          unread: false,
+          changedAt,
+          channelId: update.channelId,
+        };
     this.commit({
-      readContexts: navigationReadContextsForUpdates(this.snapshot, updates),
-      forcedUnread,
+      readContexts: navigationReadContextsForUpdates(this.snapshot, changed),
+      readOverrides,
     });
     this.schedulePublish(`read-state:${this.snapshot.clientId}`);
-  }
-
-  markThreadRead(rootId: string) {
-    this.markUpdatesRead(
-      this.snapshot.candidates
-        .filter(
-          (candidate) =>
-            candidate.id === rootId ||
-            (candidate.parentId ?? candidate.rootId) === rootId,
-        )
-        .map(candidateCoordinate),
-    );
   }
 
   markMessageRead(messageId: string, createdAt: number) {
     const candidate = this.snapshot.candidates.find(
       (item) => item.id === messageId,
     );
-    const forcedUnread = { ...this.snapshot.forcedUnread };
-    if (candidate && forcedUnread[candidate.channelId] === messageId) {
-      delete forcedUnread[candidate.channelId];
-    }
-    this.commit({
-      readContexts: {
-        ...this.snapshot.readContexts,
-        [`msg:${messageId}`]: Math.max(
-          this.snapshot.readContexts[`msg:${messageId}`] ?? 0,
-          createdAt,
-        ),
+    this.markUpdatesRead([
+      {
+        id: messageId,
+        createdAt,
+        channelId:
+          candidate?.channelId ??
+          this.snapshot.readOverrides?.[messageId]?.channelId ??
+          null,
+        threadId: candidate?.parentId ?? candidate?.rootId ?? null,
+        rootId: candidate?.rootId,
+        isOwn: candidate?.isOwn ?? false,
       },
-      forcedUnread,
-    });
-    this.schedulePublish(`read-state:${this.snapshot.clientId}`);
+    ]);
   }
 
   toggleStar(channelId: string) {

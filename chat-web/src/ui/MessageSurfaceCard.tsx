@@ -34,6 +34,9 @@ export function MessageSurfaceCard({
   timeLabel,
   unreadCount = 0,
   onMarkRead,
+  onRead,
+  readReady = true,
+  readId,
 }: {
   articleProps?: ArticleProps;
   author: ProfileView;
@@ -53,6 +56,9 @@ export function MessageSurfaceCard({
   timeLabel: ReactNode;
   unreadCount?: number;
   onMarkRead?: () => void;
+  onRead?: (visibleSince: number) => void;
+  readReady?: boolean;
+  readId?: string;
 }) {
   const { className = "", ...rest } = articleProps ?? {};
   return (
@@ -77,7 +83,13 @@ export function MessageSurfaceCard({
           </time>
           {editedAt ? <span>edited</span> : null}
         </div>
-        <ExpandableMessageBody channels={channels} content={content} />
+        <ExpandableMessageBody
+          channels={channels}
+          content={content}
+          onRead={onRead}
+          readReady={readReady}
+          readId={readId}
+        />
         {reactionTarget ? (
           <MessageReactions target={reactionTarget} reactions={reactions} />
         ) : reactions.length > 0 ? (

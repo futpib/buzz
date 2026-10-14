@@ -60,12 +60,16 @@ export function ActivityRow({
   item,
   unread = [],
   onMarkRead,
+  onRead,
+  readReady,
 }: {
   channels: ChannelView[];
   generatedAt: number;
   item: ActivityItemView;
   unread?: ReadableUpdateView[];
   onMarkRead?: () => void;
+  onRead?: (visibleSince: number) => void;
+  readReady?: boolean;
 }) {
   const target = unread[0];
   const href =
@@ -77,12 +81,15 @@ export function ActivityRow({
       : null;
   return (
     <MessageSurfaceCard
+      readId={item.id}
       articleProps={{
         className: href ? undefined : "inbox-row-static",
         "data-activity-id": item.id,
       }}
       unreadCount={unread.length}
       onMarkRead={onMarkRead}
+      onRead={onRead}
+      readReady={readReady}
       author={item.author}
       channels={channels}
       content={item.content}
@@ -186,6 +193,14 @@ export function ActivityShell({ initial }: { initial: ActivityWorkspaceView }) {
                     : []
                 }
                 onMarkRead={() => controller.markUpdatesRead(item.updates)}
+                readReady={snapshot.ready}
+                onRead={(visibleSince) => {
+                  const update = item.updates.find(
+                    (candidate) => candidate.id === item.id,
+                  );
+                  if (update && snapshot.ready)
+                    controller.markObservedRead(update, visibleSince);
+                }}
                 key={`${item.channel?.id ?? "global"}:${item.conversationId}`}
               />
             ))

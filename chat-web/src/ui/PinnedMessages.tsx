@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceNavigation } from "@/client/workspace-navigation";
 import { Pin, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ChannelView, PinnedMessageView } from "@/server/types";
@@ -17,6 +18,7 @@ export function PinnedMessages({
   channels: ChannelView[];
 }) {
   const pins = useContext(ChannelPinsContext);
+  const navigation = useWorkspaceNavigation(expectedPubkey, channels);
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -58,7 +60,24 @@ export function PinnedMessages({
         ) : (
           pins.map((pin) => (
             <MessageSurfaceCard
+              readId={pin.message.id}
               key={pin.message.id}
+              readReady={navigation.snapshot.ready}
+              onRead={(visibleSince) => {
+                if (open && navigation.snapshot.ready)
+                  navigation.controller.markObservedRead(
+                    {
+                      id: pin.message.id,
+                      channelId: channel.id,
+                      threadId:
+                        pin.message.parentId ?? pin.message.threadRootId,
+                      rootId: pin.message.threadRootId,
+                      createdAt: pin.message.createdAt,
+                      isOwn: pin.message.isOwn,
+                    },
+                    visibleSince,
+                  );
+              }}
               author={pin.message.author}
               channels={channels}
               content={pin.message.content}

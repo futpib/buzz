@@ -4,9 +4,7 @@ import { MessageCircle, MoreHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
-  isMessageForcedUnread,
   isThreadFollowed,
-  setMessageForcedUnread,
   setThreadFollowed,
 } from "@/client/message-context-state";
 import type { ChannelView, MessageView } from "@/server/types";
@@ -15,6 +13,7 @@ import { MessageBody } from "@/ui/MessageBody";
 import { MessageContextMenu } from "@/ui/MessageContextMenu";
 import { ViewLink } from "@/ui/ViewLink";
 
+import { useVisibleRead } from "@/client/use-visible-read";
 import { useReactions } from "@/client/use-reactions";
 import { ReactionList } from "@/ui/ReactionList";
 
@@ -43,6 +42,8 @@ export function MessageRow({
   channels,
   onUnreadChange,
   unread,
+  onRead,
+  readTracking = true,
 }: {
   message: MessageView;
   channelId: string;
@@ -57,6 +58,8 @@ export function MessageRow({
   channels: ChannelView[];
   onUnreadChange?: (unread: boolean) => void;
   unread?: boolean;
+  onRead?: (visibleSince: number) => void;
+  readTracking?: boolean;
 }) {
   const reactions = useReactions(
     { messageId: message.id, channelId, expectedPubkey },
@@ -64,8 +67,8 @@ export function MessageRow({
     (next) => onMessageChange({ ...message, reactions: next }),
   );
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [localUnread, setIsUnread] = useState(false);
-  const isUnread = unread ?? localUnread;
+  const isUnread = unread ?? false;
+  const readElement = useVisibleRead(message.id, readTracking, onRead);
   const [isFollowing, setIsFollowing] = useState(false);
   const lastPointerType = useRef("");
   const longPress = useRef<{
@@ -79,9 +82,8 @@ export function MessageRow({
   const threadFollowId = message.threadRootId ?? message.id;
 
   useEffect(() => {
-    setIsUnread(isMessageForcedUnread(expectedPubkey, message.id));
     setIsFollowing(isThreadFollowed(expectedPubkey, threadFollowId));
-  }, [expectedPubkey, message.id, threadFollowId]);
+  }, [expectedPubkey, threadFollowId]);
 
   const cancelLongPress = () => {
     if (longPress.current) clearTimeout(longPress.current.timer);
@@ -116,6 +118,7 @@ export function MessageRow({
 
   return (
     <article
+      ref={readElement}
       aria-label={`Message from ${message.author.name}`}
       className={`${compact ? "message-row message-row-compact" : "message-row"}${highlighted ? " message-row-highlighted" : ""}${isUnread ? " message-row-unread" : ""}`}
       data-message-id={message.id}
@@ -286,9 +289,6 @@ export function MessageRow({
           }}
           onReply={onContextReply}
           onUnreadChange={(unread) => {
-            setIsUnread(
-              setMessageForcedUnread(expectedPubkey, message.id, unread),
-            );
             onUnreadChange?.(unread);
           }}
           point={menu}

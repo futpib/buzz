@@ -42,6 +42,8 @@ export function ThreadSurfaceRow({
   summary: { activityAt, channel, root },
   unread,
   unreadTarget,
+  onRead,
+  readReady,
 }: {
   channels: ThreadsWorkspaceView["channels"];
   expectedPubkey: string;
@@ -49,14 +51,19 @@ export function ThreadSurfaceRow({
   summary: ThreadSummaryView;
   unread: Pick<ChannelNavigationMeta, "unreadCount" | "highPriorityCount">;
   unreadTarget?: { id: string; threadId: string };
+  onRead?: (visibleSince: number) => void;
+  readReady?: boolean;
 }) {
   return (
     <MessageSurfaceCard
+      readId={root.id}
       articleProps={{
         "data-channel-id": channel.id,
         "data-thread-id": root.id,
       }}
       unreadCount={unread.unreadCount}
+      onRead={onRead}
+      readReady={readReady}
       author={root.author}
       channels={channels}
       content={root.content}
@@ -180,6 +187,20 @@ export function ThreadsShell({ initial }: { initial: ThreadsWorkspaceView }) {
                   key={summary.root.id}
                   summary={summary}
                   unread={unread}
+                  readReady={navigation.snapshot.ready}
+                  onRead={(visibleSince) => {
+                    if (navigation.snapshot.ready)
+                      navigation.controller.markObservedRead(
+                        {
+                          id: summary.root.id,
+                          channelId: summary.channel.id,
+                          threadId: null,
+                          createdAt: summary.root.createdAt,
+                          isOwn: summary.root.isOwn,
+                        },
+                        visibleSince,
+                      );
+                  }}
                   unreadTarget={
                     target
                       ? {

@@ -1,6 +1,5 @@
 "use client";
 
-const UNREAD_PREFIX = "buzz.message-unread.v1";
 const FOLLOW_PREFIX = "buzz.thread-follows.v1";
 const MAX_ENTRIES = 500;
 
@@ -49,29 +48,6 @@ function set(
     return enabled;
   } catch {
     return enabled;
-  }
-}
-
-export function isMessageForcedUnread(
-  pubkey: string,
-  messageId: string,
-): boolean {
-  try {
-    return contains(localStorage, key(UNREAD_PREFIX, pubkey), messageId);
-  } catch {
-    return false;
-  }
-}
-
-export function setMessageForcedUnread(
-  pubkey: string,
-  messageId: string,
-  unread: boolean,
-): boolean {
-  try {
-    return set(localStorage, key(UNREAD_PREFIX, pubkey), messageId, unread);
-  } catch {
-    return unread;
   }
 }
 

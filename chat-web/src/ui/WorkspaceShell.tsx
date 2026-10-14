@@ -185,6 +185,7 @@ export function WorkspaceShell({
       id: message.id,
       channelId: initial.selectedChannel.id,
       threadId: message.parentId ?? message.threadRootId,
+      rootId: message.threadRootId,
       createdAt: message.createdAt,
       isOwn: message.isOwn,
     }));
@@ -192,13 +193,7 @@ export function WorkspaceShell({
     setFirstUnreadId(
       navigationUnreadUpdates(navigation.snapshot, updates)[0]?.id ?? null,
     );
-    navigation.controller.markUpdatesRead(updates);
-  }, [
-    initial.selectedChannel.id,
-    initial.timeline,
-    navigation.controller,
-    navigation.snapshot,
-  ]);
+  }, [initial.selectedChannel.id, initial.timeline, navigation.snapshot]);
 
   useEffect(() => {
     if (
@@ -214,6 +209,7 @@ export function WorkspaceShell({
       id: message.id,
       channelId: initial.selectedChannel.id,
       threadId: message.parentId ?? message.threadRootId,
+      rootId: message.threadRootId,
       createdAt: message.createdAt,
       isOwn: message.isOwn,
     }));
@@ -221,13 +217,7 @@ export function WorkspaceShell({
     setFirstThreadUnreadId(
       navigationUnreadUpdates(navigation.snapshot, updates)[0]?.id ?? null,
     );
-    navigation.controller.markUpdatesRead(updates);
-  }, [
-    navigation.controller,
-    navigation.snapshot,
-    thread,
-    initial.selectedChannel.id,
-  ]);
+  }, [navigation.snapshot, thread, initial.selectedChannel.id]);
 
   useEffect(() => {
     const params = new URLSearchParams({ channel: initial.selectedChannel.id });
@@ -852,12 +842,27 @@ export function WorkspaceShell({
                     channels={initial.channels}
                     expectedPubkey={initial.identity.pubkey}
                     message={message}
+                    readTracking={navigation.snapshot.ready}
+                    onRead={(visibleSince) =>
+                      navigation.controller.markObservedRead(
+                        {
+                          id: message.id,
+                          channelId: initial.selectedChannel.id,
+                          threadId: message.parentId ?? message.threadRootId,
+                          rootId: message.threadRootId,
+                          createdAt: message.createdAt,
+                          isOwn: message.isOwn,
+                        },
+                        visibleSince,
+                      )
+                    }
                     unread={
                       navigation.snapshot.ready &&
                       navigationUpdateUnread(navigation.snapshot, {
                         id: message.id,
                         channelId: initial.selectedChannel.id,
                         threadId: message.parentId ?? message.threadRootId,
+                        rootId: message.threadRootId,
                         createdAt: message.createdAt,
                         isOwn: message.isOwn,
                       })
@@ -1006,6 +1011,22 @@ export function WorkspaceShell({
                     hideThreadLink
                     highlighted={thread.root.id === targetMessageId}
                     message={thread.root}
+                    readTracking={navigation.snapshot.ready}
+                    onRead={(visibleSince) => {
+                      if (thread.root)
+                        navigation.controller.markObservedRead(
+                          {
+                            id: thread.root.id,
+                            channelId: initial.selectedChannel.id,
+                            threadId:
+                              thread.root.parentId ?? thread.root.threadRootId,
+                            rootId: thread.root.threadRootId,
+                            createdAt: thread.root.createdAt,
+                            isOwn: thread.root.isOwn,
+                          },
+                          visibleSince,
+                        );
+                    }}
                     unread={
                       navigation.snapshot.ready &&
                       navigationUpdateUnread(navigation.snapshot, {
@@ -1013,6 +1034,7 @@ export function WorkspaceShell({
                         channelId: initial.selectedChannel.id,
                         threadId:
                           thread.root.parentId ?? thread.root.threadRootId,
+                        rootId: thread.root.threadRootId,
                         createdAt: thread.root.createdAt,
                         isOwn: thread.root.isOwn,
                       })
@@ -1067,12 +1089,27 @@ export function WorkspaceShell({
                       expectedPubkey={initial.identity.pubkey}
                       highlighted={message.id === targetMessageId}
                       message={message}
+                      readTracking={navigation.snapshot.ready}
+                      onRead={(visibleSince) =>
+                        navigation.controller.markObservedRead(
+                          {
+                            id: message.id,
+                            channelId: initial.selectedChannel.id,
+                            threadId: message.parentId ?? message.threadRootId,
+                            rootId: message.threadRootId,
+                            createdAt: message.createdAt,
+                            isOwn: message.isOwn,
+                          },
+                          visibleSince,
+                        )
+                      }
                       unread={
                         navigation.snapshot.ready &&
                         navigationUpdateUnread(navigation.snapshot, {
                           id: message.id,
                           channelId: initial.selectedChannel.id,
                           threadId: message.parentId ?? message.threadRootId,
+                          rootId: message.threadRootId,
                           createdAt: message.createdAt,
                           isOwn: message.isOwn,
                         })

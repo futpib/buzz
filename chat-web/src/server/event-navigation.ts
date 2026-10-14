@@ -8,6 +8,7 @@ export function eventReadCoordinate(
     id: event.id,
     channelId: event.tags.find((tag) => tag[0] === "h")?.[1] ?? null,
     threadId: eventHasThreadParent(event) ? eventThreadTarget(event) : null,
+    rootId: eventHasThreadParent(event) ? eventConversationId(event) : null,
     createdAt: event.created_at,
     isOwn: event.pubkey === viewerPubkey,
   };

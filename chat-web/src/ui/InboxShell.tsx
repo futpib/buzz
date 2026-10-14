@@ -52,12 +52,16 @@ export function InboxRow({
   generatedAt,
   unread = [],
   onMarkRead,
+  onRead,
+  readReady,
 }: {
   channels: ChannelView[];
   item: InboxItemView;
   generatedAt: number;
   unread?: ReadableUpdateView[];
   onMarkRead?: () => void;
+  onRead?: (visibleSince: number) => void;
+  readReady?: boolean;
 }) {
   const target = unread[0];
   const href =
@@ -69,12 +73,15 @@ export function InboxRow({
       : null;
   return (
     <MessageSurfaceCard
+      readId={item.id}
       articleProps={{
         className: href ? undefined : "inbox-row-static",
         "data-inbox-id": item.id,
       }}
       unreadCount={unread.length}
       onMarkRead={onMarkRead}
+      onRead={onRead}
+      readReady={readReady}
       author={item.author}
       channels={channels}
       content={item.content}
@@ -205,6 +212,14 @@ export function InboxShell({ initial }: { initial: InboxWorkspaceView }) {
                 item={item}
                 unread={unread}
                 onMarkRead={() => controller.markUpdatesRead(item.updates)}
+                readReady={snapshot.ready}
+                onRead={(visibleSince) => {
+                  const update = item.updates.find(
+                    (candidate) => candidate.id === item.id,
+                  );
+                  if (update && snapshot.ready)
+                    controller.markObservedRead(update, visibleSince);
+                }}
                 key={item.conversationId}
               />
             ))
