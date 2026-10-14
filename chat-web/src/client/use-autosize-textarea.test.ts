@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import { createElement, useRef } from "react";
 import { flushSync } from "react-dom";
@@ -78,7 +79,9 @@ test("textarea measures changed drafts and widths, preserves scroll, and disconn
     flushSync(() => root.unmount());
     assert.equal(disconnects, beforeUnmount + 1);
   } finally {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Drain React's queued tasks before removing the DOM globals. A timed
+    // delay can expire before those tasks run when a build is using the CPU.
+    await setImmediate();
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
