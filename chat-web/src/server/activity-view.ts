@@ -1,5 +1,6 @@
 import {
   eventConversationId,
+  eventReadCoordinate,
   eventThreadTarget,
 } from "@/server/event-navigation";
 import { fallbackProfile, projectMessages } from "@/server/projector";
@@ -91,6 +92,9 @@ export function projectActivityItems(
       const channelId = tagValue(latest, "h");
       const channel = channelId ? (channelsById.get(channelId) ?? null) : null;
       return {
+        updates: sorted.map((event) =>
+          eventReadCoordinate(event, viewerPubkey),
+        ),
         id: latest.id,
         conversationId: eventConversationId(latest),
         channel,

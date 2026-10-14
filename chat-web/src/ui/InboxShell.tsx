@@ -1,8 +1,13 @@
 "use client";
 
 import { Inbox, Menu, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import {
+  navigationUnreadUpdates,
+  useWorkspaceNavigation,
+} from "@/client/workspace-navigation";
+import type { ReadableUpdateView } from "@/server/types";
 import { useRefreshingView } from "@/client/use-refreshing-view";
 import { ViewRefreshError } from "@/ui/ViewRefreshError";
 
@@ -45,16 +50,21 @@ export function InboxRow({
   channels,
   item,
   generatedAt,
+  unread = [],
+  onMarkRead,
 }: {
   channels: ChannelView[];
   item: InboxItemView;
   generatedAt: number;
+  unread?: ReadableUpdateView[];
+  onMarkRead?: () => void;
 }) {
+  const target = unread[0];
   const href =
     item.channel && item.threadId
       ? `/channels/${item.channel.id}?${new URLSearchParams({
-          thread: item.threadId,
-          message: item.id,
+          thread: target?.threadId ?? target?.id ?? item.threadId,
+          message: target?.id ?? item.id,
         })}`
       : null;
   return (
@@ -63,6 +73,8 @@ export function InboxRow({
         className: href ? undefined : "inbox-row-static",
         "data-inbox-id": item.id,
       }}
+      unreadCount={unread.length}
+      onMarkRead={onMarkRead}
       author={item.author}
       channels={channels}
       content={item.content}
@@ -89,6 +101,26 @@ export function InboxShell({ initial }: { initial: InboxWorkspaceView }) {
     refresh,
   } = useRefreshingView(initial, "/api/inbox", "Inbox");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const { snapshot, controller } = useWorkspaceNavigation(
+    view.identity.pubkey,
+    view.channels,
+  );
+  useEffect(() => controller.updateInbox(view), [controller, view]);
+  const items =
+    snapshot.inbox && snapshot.inbox.generatedAt >= view.generatedAt
+      ? snapshot.inbox.items
+      : view.items;
+  const rows = items.map((item) => ({
+    item,
+    unread: snapshot.ready
+      ? navigationUnreadUpdates(snapshot, item.updates)
+      : [],
+  }));
+  const unreadCount = rows.filter((row) => row.unread.length > 0).length;
+  const visible = unreadOnly
+    ? rows.filter((row) => row.unread.length > 0)
+    : rows;
 
   return (
     <main
@@ -132,8 +164,18 @@ export function InboxShell({ initial }: { initial: InboxWorkspaceView }) {
           <div className="header-actions">
             <ViewRefreshIndicator active={revalidating} />
             <span className="thread-total">
-              {view.items.length} conversations
+              {items.length} conversations
+              {snapshot.ready ? ` · ${unreadCount} unread` : ""}
             </span>
+            <label className="inbox-filter">
+              <input
+                type="checkbox"
+                checked={unreadOnly}
+                disabled={!snapshot.ready}
+                onChange={(event) => setUnreadOnly(event.target.checked)}
+              />
+              Unread only
+            </label>
             <button
               aria-label="Refresh inbox"
               title="Refresh inbox"
@@ -151,14 +193,18 @@ export function InboxShell({ initial }: { initial: InboxWorkspaceView }) {
           retry={refresh}
         />
         <section className="threads-list" aria-label="Inbox conversations">
-          {view.items.length === 0 ? (
-            <p className="empty-timeline">Your inbox is clear.</p>
+          {visible.length === 0 ? (
+            <p className="empty-timeline">
+              {unreadOnly ? "No unread conversations." : "Your inbox is clear."}
+            </p>
           ) : (
-            view.items.map((item) => (
+            visible.map(({ item, unread }) => (
               <InboxRow
                 channels={view.channels}
                 generatedAt={view.generatedAt}
                 item={item}
+                unread={unread}
+                onMarkRead={() => controller.markUpdatesRead(item.updates)}
                 key={item.conversationId}
               />
             ))

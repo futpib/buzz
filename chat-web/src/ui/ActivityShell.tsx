@@ -3,6 +3,11 @@
 import { Bell, Bot, Menu } from "lucide-react";
 import { useState } from "react";
 
+import {
+  navigationUnreadUpdates,
+  useWorkspaceNavigation,
+} from "@/client/workspace-navigation";
+import type { ReadableUpdateView } from "@/server/types";
 import { useRefreshingView } from "@/client/use-refreshing-view";
 import { ViewRefreshError } from "@/ui/ViewRefreshError";
 
@@ -53,16 +58,21 @@ export function ActivityRow({
   channels,
   generatedAt,
   item,
+  unread = [],
+  onMarkRead,
 }: {
   channels: ChannelView[];
   generatedAt: number;
   item: ActivityItemView;
+  unread?: ReadableUpdateView[];
+  onMarkRead?: () => void;
 }) {
+  const target = unread[0];
   const href =
     item.channel && item.threadId
       ? `/channels/${item.channel.id}?${new URLSearchParams({
-          thread: item.threadId,
-          message: item.id,
+          thread: target?.threadId ?? target?.id ?? item.threadId,
+          message: target?.id ?? item.id,
         })}`
       : null;
   return (
@@ -71,6 +81,8 @@ export function ActivityRow({
         className: href ? undefined : "inbox-row-static",
         "data-activity-id": item.id,
       }}
+      unreadCount={unread.length}
+      onMarkRead={onMarkRead}
       author={item.author}
       channels={channels}
       content={item.content}
@@ -102,6 +114,10 @@ export function ActivityShell({ initial }: { initial: ActivityWorkspaceView }) {
     liveUrl: "/api/activity/live",
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const { snapshot, controller } = useWorkspaceNavigation(
+    view.identity.pubkey,
+    view.channels,
+  );
 
   return (
     <main
@@ -164,6 +180,12 @@ export function ActivityShell({ initial }: { initial: ActivityWorkspaceView }) {
                 channels={view.channels}
                 generatedAt={view.generatedAt}
                 item={item}
+                unread={
+                  snapshot.ready
+                    ? navigationUnreadUpdates(snapshot, item.updates)
+                    : []
+                }
+                onMarkRead={() => controller.markUpdatesRead(item.updates)}
                 key={`${item.channel?.id ?? "global"}:${item.conversationId}`}
               />
             ))

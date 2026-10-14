@@ -32,6 +32,7 @@ import { createPortal } from "react-dom";
 import { forgetCredential } from "@/client/identity";
 import {
   navigationMetaForChannel,
+  navigationInboxCount,
   type NavigationSection,
   type NavigationSortGroup,
   type NavigationSortMode,
@@ -104,10 +105,7 @@ export function WorkspaceSidebar({
       archived: channels.filter((channel) => channel.archived),
     };
   }, [channels, metadata, snapshot.assignments, snapshot.sections]);
-  const inboxCount = [...metadata.values()].reduce(
-    (total, meta) => total + meta.highPriorityCount,
-    0,
-  );
+  const inboxCount = navigationInboxCount(snapshot);
 
   const logout = async () => {
     if (loggingOut) return;
@@ -196,7 +194,7 @@ export function WorkspaceSidebar({
           {inboxCount > 0 ? (
             <span
               className="nav-unread-badge"
-              aria-label={`${inboxCount} unread mentions`}
+              aria-label={`${inboxCount} unread inbox conversations`}
               role="status"
             >
               {inboxCount > 99 ? "99+" : inboxCount}

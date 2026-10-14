@@ -17,6 +17,7 @@ import type {
   ChannelView,
   NavigationCandidateView,
   NavigationWorkspaceView,
+  ReadableUpdateView,
 } from "@/server/types";
 
 type ToggleEntry = { value: boolean; updatedAt: number };
@@ -47,6 +48,7 @@ type StoredNavigation = {
 export type NavigationSnapshot = StoredNavigation & {
   ready: boolean;
   candidates: NavigationCandidateView[];
+  inbox?: NavigationWorkspaceView["inbox"];
   error: string | null;
 };
 
@@ -227,30 +229,73 @@ function mergeToggles(
   return result;
 }
 
+export function navigationUpdateUnread(
+  snapshot: NavigationSnapshot,
+  update: ReadableUpdateView,
+): boolean {
+  if (update.isOwn) return false;
+  const forcedId = update.channelId
+    ? snapshot.forcedUnread[update.channelId]
+    : null;
+  // Mark unread belongs to that message. A channel-wide range override would
+  // make Mark read on a different Inbox conversation ineffective.
+  if (update.id === forcedId) return true;
+  const readAt = Math.max(
+    !update.threadId && update.channelId
+      ? (snapshot.readContexts[update.channelId] ?? 0)
+      : 0,
+    snapshot.readContexts[`msg:${update.id}`] ?? 0,
+    update.threadId
+      ? (snapshot.readContexts[`thread:${update.threadId}`] ?? 0)
+      : 0,
+  );
+  return update.createdAt > readAt;
+}
+
+function candidateCoordinate(
+  candidate: NavigationCandidateView,
+): ReadableUpdateView {
+  return { ...candidate, threadId: candidate.parentId ?? candidate.rootId };
+}
+
 function candidateUnread(
   snapshot: NavigationSnapshot,
   candidate: NavigationCandidateView,
 ): boolean {
-  if (candidate.isOwn) return false;
-  const forcedId = snapshot.forcedUnread[candidate.channelId];
-  if (forcedId) {
-    const forced = snapshot.candidates.find((item) => item.id === forcedId);
-    if (
-      !forced ||
-      candidate.createdAt > forced.createdAt ||
-      (candidate.createdAt === forced.createdAt && candidate.id >= forced.id)
-    ) {
-      return true;
-    }
-  }
-  const readAt = Math.max(
-    candidate.rootId ? 0 : (snapshot.readContexts[candidate.channelId] ?? 0),
-    snapshot.readContexts[`msg:${candidate.id}`] ?? 0,
-    candidate.rootId
-      ? (snapshot.readContexts[`thread:${candidate.rootId}`] ?? 0)
-      : 0,
+  return navigationUpdateUnread(snapshot, candidateCoordinate(candidate));
+}
+
+export function navigationUnreadUpdates(
+  snapshot: NavigationSnapshot,
+  updates: ReadableUpdateView[],
+) {
+  return updates
+    .filter((update) => navigationUpdateUnread(snapshot, update))
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+}
+
+export function navigationInboxCount(snapshot: NavigationSnapshot): number {
+  if (!snapshot.ready) return 0;
+  return (
+    snapshot.inbox?.items.filter(
+      (item) => navigationUnreadUpdates(snapshot, item.updates).length > 0,
+    ).length ?? 0
   );
-  return candidate.createdAt > readAt;
+}
+
+/** Only advance the messages actually displayed, never unopened branches. */
+export function navigationReadContextsForUpdates(
+  snapshot: NavigationSnapshot,
+  updates: ReadableUpdateView[],
+): Record<string, number> {
+  const contexts = { ...snapshot.readContexts };
+  for (const update of updates) {
+    contexts[`msg:${update.id}`] = Math.max(
+      contexts[`msg:${update.id}`] ?? 0,
+      update.createdAt,
+    );
+  }
+  return contexts;
 }
 
 export function navigationMetaForChannel(
@@ -270,7 +315,9 @@ export function navigationMetaForChannel(
   return {
     unreadCount: muted ? highPriorityCount : unread.length,
     highPriorityCount,
-    firstUnreadId: unread[0]?.id ?? null,
+    firstUnreadId:
+      (muted ? unread.filter((candidate) => candidate.highPriority) : unread)[0]
+        ?.id ?? null,
     lastActivityAt: candidates.at(-1)?.createdAt ?? 0,
     muted,
     starred: snapshot.stars[channelId]?.value === true,
@@ -287,7 +334,10 @@ export function navigationUnreadForThread(
 } {
   const unread = snapshot.candidates.filter(
     (candidate) =>
-      candidate.rootId === rootId && candidateUnread(snapshot, candidate),
+      (candidate.id === rootId ||
+        candidate.rootId === rootId ||
+        candidate.parentId === rootId) &&
+      candidateUnread(snapshot, candidate),
   );
   const highPriorityCount = unread.filter(
     (candidate) => candidate.highPriority,
@@ -309,12 +359,14 @@ export function navigationReadContextsForChannel(
   channelId: string,
 ): Record<string, number> {
   const readContexts = { ...snapshot.readContexts };
-  for (const candidate of snapshot.candidates) {
-    if (candidate.channelId !== channelId) continue;
-    const key = candidate.rootId
-      ? `thread:${candidate.rootId}`
-      : candidate.channelId;
-    readContexts[key] = Math.max(readContexts[key] ?? 0, candidate.createdAt);
+  const updates = [
+    ...snapshot.candidates.map(candidateCoordinate),
+    ...(snapshot.inbox?.items.flatMap((item) => item.updates) ?? []),
+  ];
+  for (const update of updates) {
+    if (update.channelId !== channelId) continue;
+    const key = update.threadId ? `thread:${update.threadId}` : channelId;
+    readContexts[key] = Math.max(readContexts[key] ?? 0, update.createdAt);
   }
   return readContexts;
 }
@@ -358,6 +410,15 @@ class NavigationController {
     this.channels = channels;
   }
 
+  updateInbox(inbox: NonNullable<NavigationWorkspaceView["inbox"]>) {
+    if (
+      !this.snapshot.inbox ||
+      inbox.generatedAt > this.snapshot.inbox.generatedAt
+    ) {
+      this.commit({ inbox }, false);
+    }
+  }
+
   private commit(next: Partial<NavigationSnapshot>, persist = true) {
     this.snapshot = { ...this.snapshot, ...next };
     if (persist) {
@@ -365,6 +426,7 @@ class NavigationController {
         const {
           ready: _ready,
           candidates: _candidates,
+          inbox: _inbox,
           error: _error,
           ...stored
         } = this.snapshot;
@@ -428,6 +490,7 @@ class NavigationController {
   }
 
   private async applyWorkspace(view: NavigationWorkspaceView) {
+    if (view.inbox) this.updateInbox(view.inbox);
     const credential = await loadSigningCredential(this.pubkey);
     const readContexts = { ...this.snapshot.readContexts };
     let stars = { ...this.snapshot.stars };
@@ -512,14 +575,16 @@ class NavigationController {
       }
       const threadIds = new Set(
         candidates.flatMap((candidate) =>
-          candidate.rootId ? [candidate.rootId] : [],
+          candidate.rootId ? [candidate.parentId ?? candidate.rootId] : [],
         ),
       );
       for (const rootId of threadIds) {
         const key = `thread:${rootId}`;
         if (readContexts[key] !== undefined) continue;
         const latestReply = candidates
-          .filter((candidate) => candidate.rootId === rootId)
+          .filter(
+            (candidate) => (candidate.parentId ?? candidate.rootId) === rootId,
+          )
           .at(-1);
         if (latestReply) {
           readContexts[key] = latestReply.createdAt;
@@ -732,21 +797,29 @@ class NavigationController {
     });
   }
 
-  markThreadRead(rootId: string) {
-    const latest = this.snapshot.candidates
-      .filter((candidate) => candidate.rootId === rootId)
-      .at(-1);
-    if (!latest) return;
+  markUpdatesRead(updates: ReadableUpdateView[]) {
+    const forcedUnread = { ...this.snapshot.forcedUnread };
+    for (const update of updates) {
+      if (update.channelId && forcedUnread[update.channelId] === update.id)
+        delete forcedUnread[update.channelId];
+    }
     this.commit({
-      readContexts: {
-        ...this.snapshot.readContexts,
-        [`thread:${rootId}`]: Math.max(
-          this.snapshot.readContexts[`thread:${rootId}`] ?? 0,
-          latest.createdAt,
-        ),
-      },
+      readContexts: navigationReadContextsForUpdates(this.snapshot, updates),
+      forcedUnread,
     });
     this.schedulePublish(`read-state:${this.snapshot.clientId}`);
+  }
+
+  markThreadRead(rootId: string) {
+    this.markUpdatesRead(
+      this.snapshot.candidates
+        .filter(
+          (candidate) =>
+            candidate.id === rootId ||
+            (candidate.parentId ?? candidate.rootId) === rootId,
+        )
+        .map(candidateCoordinate),
+    );
   }
 
   markMessageRead(messageId: string, createdAt: number) {
@@ -760,7 +833,10 @@ class NavigationController {
     this.commit({
       readContexts: {
         ...this.snapshot.readContexts,
-        [`msg:${messageId}`]: createdAt,
+        [`msg:${messageId}`]: Math.max(
+          this.snapshot.readContexts[`msg:${messageId}`] ?? 0,
+          createdAt,
+        ),
       },
       forcedUnread,
     });

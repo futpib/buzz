@@ -53,6 +53,22 @@ test("groups inbox activity by conversation and opens the visible branch", () =>
   assert.equal(rows[0].id, nested.id);
   assert.equal(rows[0].threadId, parentId);
   assert.equal(rows[0].itemCount, 2);
+  assert.deepEqual(rows[0].updates, [
+    {
+      id: nested.id,
+      channelId: channel.id,
+      threadId: parentId,
+      createdAt: 11,
+      isOwn: false,
+    },
+    {
+      id: direct.id,
+      channelId: channel.id,
+      threadId: rootId,
+      createdAt: 10,
+      isOwn: false,
+    },
+  ]);
   assert.deepEqual(rows[0].categories, ["mention", "thread"]);
 });
 
@@ -66,4 +82,18 @@ test("keeps needs-action events and drops events from unauthorized channels", ()
   assert.deepEqual(rows[0].categories, ["needs_action"]);
   assert.equal(rows[0].channel, null);
   assert.equal(rows[0].threadId, null);
+});
+
+test("Inbox projects own updates and root read coordinates without exposing raw events", () => {
+  const root = event("root", 10, [["h", channel.id]]);
+  const rows = projectInboxItems([root], [channel], new Map(), root.pubkey);
+  assert.deepEqual(rows[0].updates, [
+    {
+      id: root.id,
+      channelId: channel.id,
+      threadId: null,
+      createdAt: 10,
+      isOwn: true,
+    },
+  ]);
 });

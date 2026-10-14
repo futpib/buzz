@@ -26,6 +26,15 @@ is acknowledged. A fresh device merges the records using the existing read-state
 format. Uploads are bounded to 128 records per snapshot; a capacity error keeps
 the local history and queue intact.
 
+Inbox badges count unread conversations in the same projected feed displayed by
+Inbox. Each grouped row retains read coordinates for every update, so an older
+unread update cannot disappear behind a newer read one. Inbox and Activity show
+explicit unread labels and Mark read controls; Inbox also has an Unread only
+filter. Opening a channel or branch marks its loaded messages read without
+consuming replies in unopened branches. Threads includes unread root messages
+and links to the branch containing the first unread update. Read markers remain
+shared with the existing encrypted navigation preference outbox.
+
 Authenticated channel, thread, Inbox, Sent, Threads-index, Activity, and search projections use a
 bounded session-scoped stale-while-revalidate cache shared across page and API
 bundles in the server process. Next.js keeps prefetched
@@ -100,8 +109,10 @@ Tables scroll within the message with edge shadows; Cards presents every row as
 labeled fields while preserving rich cell content. The full-screen reader has
 sticky headers and an optional frozen first column. Its view changes leave the
 inline view and conversation position intact; Close or Escape restores focus.
-Selections last while the table is mounted. Truncated index previews keep a
-scrollable table and use the existing Open message action for the full content.
+Selections last while the table is mounted. Index previews retain the full
+message, use the available width, and collapse at a viewport-relative height.
+Show more / Show less expands long messages in place, including tables, code,
+and media, across Inbox, Activity, Threads, Sent, search, and pins.
 On mobile, inline tables use the conversation's full width: a scrollable leading
 gutter aligns the first column with the message text, then slides away as the
 reader swipes. Compact view controls stay aligned with the text.

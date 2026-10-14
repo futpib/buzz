@@ -51,7 +51,7 @@ async function loadInboxWorkspaceFresh(
   return {
     identity: profiles.get(session.pubkey) ?? fallbackProfile(session.pubkey),
     channels,
-    items: projectInboxItems(events, channels, profiles),
+    items: projectInboxItems(events, channels, profiles, session.pubkey),
     generatedAt: Date.now(),
   };
 }

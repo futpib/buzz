@@ -1,6 +1,7 @@
 import {
   eventConversationId,
   eventHasThreadParent,
+  eventReadCoordinate,
   eventThreadTarget,
 } from "@/server/event-navigation";
 import { fallbackProfile } from "@/server/projector";
@@ -34,6 +35,7 @@ export function projectInboxItems(
   events: NostrEvent[],
   channels: ChannelView[],
   profiles: Map<string, ProfileView>,
+  viewerPubkey = "",
 ): InboxItemView[] {
   const channelsById = new Map(
     channels.map((channel) => [channel.id, channel]),
@@ -66,6 +68,9 @@ export function projectInboxItems(
         return priority.indexOf(a) - priority.indexOf(b);
       });
       return {
+        updates: sorted.map((event) =>
+          eventReadCoordinate(event, viewerPubkey),
+        ),
         id: latest.id,
         conversationId,
         channel,

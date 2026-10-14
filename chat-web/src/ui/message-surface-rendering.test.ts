@@ -52,7 +52,7 @@ const message: MessageView = {
 };
 
 function assertRichMessage(markup: string) {
-  assert.match(markup, /class="message-body message-body-preview"/);
+  assert.match(markup, /class="message-body"/);
   assert.match(markup, /<strong>Rich<\/strong>/);
   assert.match(markup, /<code>message<\/code>/);
   assert.match(markup, /href="https:\/\/example\.com"/);
@@ -67,6 +67,7 @@ test("every message index surface uses the canonical rich body", () => {
     author,
     content,
     createdAt: 100,
+    updates: [],
     categories: ["mention"],
     itemCount: 1,
   };
@@ -78,6 +79,7 @@ test("every message index surface uses the canonical rich body", () => {
     author,
     content,
     createdAt: 100,
+    updates: [],
     kind: "message",
     itemCount: 1,
     isOwn: false,
@@ -140,8 +142,8 @@ test("every message index surface uses the canonical rich body", () => {
   }
 });
 
-test("message index previews keep rich markup without rendering the full body", () => {
-  const tail = "TAIL_SHOULD_NOT_RENDER";
+test("message index previews retain the complete body for expansion", () => {
+  const tail = "TAIL_CAN_BE_EXPANDED";
   const markup = renderToStaticMarkup(
     createElement(InboxRow, {
       channels: [channel],
@@ -154,6 +156,7 @@ test("message index previews keep rich markup without rendering the full body", 
         author,
         content: `**Rich** preview.\n\nSecond block.\n\nThird block.\n\n${tail}`,
         createdAt: 100,
+        updates: [],
         categories: ["mention"],
         itemCount: 1,
       } satisfies InboxItemView,
@@ -161,8 +164,8 @@ test("message index previews keep rich markup without rendering the full body", 
   );
 
   assert.match(markup, /<strong>Rich<\/strong>/);
-  assert.doesNotMatch(markup, new RegExp(tail));
-  assert.match(markup, /…/);
+  assert.match(markup, new RegExp(tail));
+  assert.match(markup, /message-surface-body/);
 });
 
 test("full timeline messages remain unbounded", () => {
@@ -177,4 +180,38 @@ test("full timeline messages remain unbounded", () => {
   assert.match(markup, /class="message-body"/);
   assert.doesNotMatch(markup, /message-body-preview/);
   assert.match(markup, new RegExp(tail));
+});
+
+test("Inbox exposes unread updates and opens their branch even when latest is read", () => {
+  const update = {
+    id: "older-update",
+    channelId: channel.id,
+    threadId: "nested-branch",
+    createdAt: 90,
+    isOwn: false,
+  };
+  const markup = renderToStaticMarkup(
+    createElement(InboxRow, {
+      channels: [channel],
+      generatedAt: 120_000,
+      unread: [update],
+      onMarkRead: () => {},
+      item: {
+        id: message.id,
+        conversationId: message.id,
+        channel,
+        threadId: message.id,
+        author,
+        content,
+        createdAt: 100,
+        categories: ["mention"],
+        itemCount: 2,
+        updates: [update],
+      },
+    }),
+  );
+  assert.match(markup, /message-row-unread/);
+  assert.match(markup, /1 unread/);
+  assert.match(markup, /Mark read/);
+  assert.match(markup, /thread=nested-branch&amp;message=older-update/);
 });

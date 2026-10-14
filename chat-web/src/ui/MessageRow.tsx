@@ -42,6 +42,7 @@ export function MessageRow({
   onMessageChange,
   channels,
   onUnreadChange,
+  unread,
 }: {
   message: MessageView;
   channelId: string;
@@ -55,6 +56,7 @@ export function MessageRow({
   onMessageChange: (message: MessageView | null) => void;
   channels: ChannelView[];
   onUnreadChange?: (unread: boolean) => void;
+  unread?: boolean;
 }) {
   const reactions = useReactions(
     { messageId: message.id, channelId, expectedPubkey },
@@ -62,7 +64,8 @@ export function MessageRow({
     (next) => onMessageChange({ ...message, reactions: next }),
   );
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [isUnread, setIsUnread] = useState(false);
+  const [localUnread, setIsUnread] = useState(false);
+  const isUnread = unread ?? localUnread;
   const [isFollowing, setIsFollowing] = useState(false);
   const lastPointerType = useRef("");
   const longPress = useRef<{

@@ -3,6 +3,7 @@ import "server-only";
 import { projectNavigationCandidates } from "@/server/navigation-view";
 import type { AuthSession } from "@/server/auth";
 import { loadWorkspaceIndex } from "@/server/data";
+import { refreshInboxWorkspace } from "@/server/inbox";
 import { projectProfiles } from "@/server/projector";
 import type { NavigationWorkspaceView, NostrEvent } from "@/server/types";
 import { ViewCache } from "@/server/view-cache";
@@ -59,7 +60,10 @@ async function loadNavigationFresh(
       limit: NAVIGATION_APP_DATA_LIMIT,
     },
   ];
-  const events = await session.relay.query(filters);
+  const [events, inbox] = await Promise.all([
+    session.relay.query(filters),
+    refreshInboxWorkspace(session),
+  ]);
   const messageEvents = events.filter(
     (event) => event.kind !== NAVIGATION_APP_DATA_KIND,
   );
@@ -75,6 +79,7 @@ async function loadNavigationFresh(
       ? await session.relay.query([profileFilter(messageEvents)])
       : [];
   return {
+    inbox: { items: inbox.items, generatedAt: inbox.generatedAt },
     candidates: projectNavigationCandidates(
       messageEvents,
       channels,

@@ -38,8 +38,8 @@ import {
   writeThreadPanelWidth,
 } from "@/client/thread-panel-size";
 import {
-  navigationMetaForChannel,
-  navigationUnreadForThread,
+  navigationUnreadUpdates,
+  navigationUpdateUnread,
   useWorkspaceNavigation,
 } from "@/client/workspace-navigation";
 import type {
@@ -181,28 +181,53 @@ export function WorkspaceShell({
     ) {
       return;
     }
-    const meta = navigationMetaForChannel(
-      navigation.snapshot,
-      initial.selectedChannel.id,
-    );
+    const updates = initial.timeline.map((message) => ({
+      id: message.id,
+      channelId: initial.selectedChannel.id,
+      threadId: message.parentId ?? message.threadRootId,
+      createdAt: message.createdAt,
+      isOwn: message.isOwn,
+    }));
     capturedUnreadChannel.current = initial.selectedChannel.id;
-    setFirstUnreadId(meta.firstUnreadId);
-    navigation.controller.markChannelRead(initial.selectedChannel.id);
-  }, [initial.selectedChannel.id, navigation.controller, navigation.snapshot]);
+    setFirstUnreadId(
+      navigationUnreadUpdates(navigation.snapshot, updates)[0]?.id ?? null,
+    );
+    navigation.controller.markUpdatesRead(updates);
+  }, [
+    initial.selectedChannel.id,
+    initial.timeline,
+    navigation.controller,
+    navigation.snapshot,
+  ]);
 
   useEffect(() => {
     if (
       !navigation.snapshot.ready ||
-      !openThreadId ||
-      capturedUnreadThread.current === openThreadId
-    ) {
+      !thread ||
+      capturedUnreadThread.current === thread.rootId
+    )
       return;
-    }
-    const meta = navigationUnreadForThread(navigation.snapshot, openThreadId);
-    capturedUnreadThread.current = openThreadId;
-    setFirstThreadUnreadId(meta.firstUnreadId);
-    navigation.controller.markThreadRead(openThreadId);
-  }, [navigation.controller, navigation.snapshot, openThreadId]);
+    const updates = [
+      ...(thread.root ? [thread.root] : []),
+      ...thread.replies,
+    ].map((message) => ({
+      id: message.id,
+      channelId: initial.selectedChannel.id,
+      threadId: message.parentId ?? message.threadRootId,
+      createdAt: message.createdAt,
+      isOwn: message.isOwn,
+    }));
+    capturedUnreadThread.current = thread.rootId;
+    setFirstThreadUnreadId(
+      navigationUnreadUpdates(navigation.snapshot, updates)[0]?.id ?? null,
+    );
+    navigation.controller.markUpdatesRead(updates);
+  }, [
+    navigation.controller,
+    navigation.snapshot,
+    thread,
+    initial.selectedChannel.id,
+  ]);
 
   useEffect(() => {
     const params = new URLSearchParams({ channel: initial.selectedChannel.id });
@@ -827,6 +852,16 @@ export function WorkspaceShell({
                     channels={initial.channels}
                     expectedPubkey={initial.identity.pubkey}
                     message={message}
+                    unread={
+                      navigation.snapshot.ready &&
+                      navigationUpdateUnread(navigation.snapshot, {
+                        id: message.id,
+                        channelId: initial.selectedChannel.id,
+                        threadId: message.parentId ?? message.threadRootId,
+                        createdAt: message.createdAt,
+                        isOwn: message.isOwn,
+                      })
+                    }
                     onContextReply={() => openMessageThread(message.id)}
                     onMessageChange={(next) => updateMessage(message.id, next)}
                     onUnreadChange={(unread) => {
@@ -957,6 +992,12 @@ export function WorkspaceShell({
                 data-image-gallery
                 ref={threadContent}
               >
+                {thread.root?.id === firstThreadUnreadId ? (
+                  <div className="new-messages-divider">
+                    <span>New messages</span>
+                    <i />
+                  </div>
+                ) : null}
                 {thread.root ? (
                   <MessageRow
                     channelId={initial.selectedChannel.id}
@@ -965,6 +1006,30 @@ export function WorkspaceShell({
                     hideThreadLink
                     highlighted={thread.root.id === targetMessageId}
                     message={thread.root}
+                    unread={
+                      navigation.snapshot.ready &&
+                      navigationUpdateUnread(navigation.snapshot, {
+                        id: thread.root.id,
+                        channelId: initial.selectedChannel.id,
+                        threadId:
+                          thread.root.parentId ?? thread.root.threadRootId,
+                        createdAt: thread.root.createdAt,
+                        isOwn: thread.root.isOwn,
+                      })
+                    }
+                    onUnreadChange={(unread) => {
+                      if (!thread.root) return;
+                      if (unread)
+                        navigation.controller.markMessageUnread(
+                          initial.selectedChannel.id,
+                          thread.root.id,
+                        );
+                      else
+                        navigation.controller.markMessageRead(
+                          thread.root.id,
+                          thread.root.createdAt,
+                        );
+                    }}
                     onMessageChange={(next) =>
                       updateMessage(thread.root?.id ?? thread.rootId, next)
                     }
@@ -1002,6 +1067,16 @@ export function WorkspaceShell({
                       expectedPubkey={initial.identity.pubkey}
                       highlighted={message.id === targetMessageId}
                       message={message}
+                      unread={
+                        navigation.snapshot.ready &&
+                        navigationUpdateUnread(navigation.snapshot, {
+                          id: message.id,
+                          channelId: initial.selectedChannel.id,
+                          threadId: message.parentId ?? message.threadRootId,
+                          createdAt: message.createdAt,
+                          isOwn: message.isOwn,
+                        })
+                      }
                       onMessageChange={(next) =>
                         updateMessage(message.id, next)
                       }

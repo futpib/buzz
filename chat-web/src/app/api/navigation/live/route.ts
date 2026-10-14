@@ -103,7 +103,7 @@ export async function GET(request: Request): Promise<Response> {
 
       emit("status", { state: "connecting" });
       emit("snapshot", initial);
-      let catchingUp = channelIds.length > 0 ? 2 : 1;
+      let catchingUp = channelIds.length > 0 ? 3 : 2;
       const handlers = {
         onEose() {
           catchingUp -= 1;
@@ -114,6 +114,15 @@ export async function GET(request: Request): Promise<Response> {
         },
       };
       const subscriptions = [
+        session.relay.subscribe(
+          {
+            "#p": [session.pubkey],
+            feed_types: ["mentions", "needs_action"],
+            since: Math.floor(Date.now() / 1_000) - 8,
+          },
+          handlers,
+          abort.signal,
+        ),
         session.relay.subscribe(
           {
             kinds: [NAVIGATION_APP_DATA_KIND],

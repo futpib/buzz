@@ -41,20 +41,22 @@ export function ThreadSurfaceRow({
   generatedAt,
   summary: { activityAt, channel, root },
   unread,
+  unreadTarget,
 }: {
   channels: ThreadsWorkspaceView["channels"];
   expectedPubkey: string;
   generatedAt: number;
   summary: ThreadSummaryView;
   unread: Pick<ChannelNavigationMeta, "unreadCount" | "highPriorityCount">;
+  unreadTarget?: { id: string; threadId: string };
 }) {
   return (
     <MessageSurfaceCard
       articleProps={{
-        className: unread.unreadCount > 0 ? "message-row-unread" : undefined,
         "data-channel-id": channel.id,
         "data-thread-id": root.id,
       }}
+      unreadCount={unread.unreadCount}
       author={root.author}
       channels={channels}
       content={root.content}
@@ -63,20 +65,9 @@ export function ThreadSurfaceRow({
       footer={
         <>
           {root.replyCount} {root.replyCount === 1 ? "reply" : "replies"}
-          {unread.unreadCount > 0 ? (
-            <span
-              className={
-                unread.highPriorityCount > 0
-                  ? "thread-unread-badge thread-unread-priority"
-                  : "thread-unread-badge"
-              }
-            >
-              {unread.unreadCount > 99 ? "99+" : unread.unreadCount}
-            </span>
-          ) : null}
         </>
       }
-      href={`/channels/${channel.id}?thread=${root.id}`}
+      href={`/channels/${channel.id}?${new URLSearchParams({ thread: unreadTarget?.threadId ?? root.id, ...(unreadTarget ? { message: unreadTarget.id } : {}) })}`}
       isOwn={root.isOwn}
       labels={[`#${channel.name}`]}
       openLabel="Open thread"
@@ -178,6 +169,9 @@ export function ThreadsShell({ initial }: { initial: ThreadsWorkspaceView }) {
                 navigation.snapshot,
                 summary.root.id,
               );
+              const target = navigation.snapshot.candidates.find(
+                (candidate) => candidate.id === unread.firstUnreadId,
+              );
               return (
                 <ThreadSurfaceRow
                   expectedPubkey={view.identity.pubkey}
@@ -186,6 +180,15 @@ export function ThreadsShell({ initial }: { initial: ThreadsWorkspaceView }) {
                   key={summary.root.id}
                   summary={summary}
                   unread={unread}
+                  unreadTarget={
+                    target
+                      ? {
+                          id: target.id,
+                          threadId:
+                            target.parentId ?? target.rootId ?? target.id,
+                        }
+                      : undefined
+                  }
                 />
               );
             })

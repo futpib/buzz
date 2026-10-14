@@ -1,4 +1,17 @@
-import type { NostrEvent } from "@/server/types";
+import type { NostrEvent, ReadableUpdateView } from "@/server/types";
+
+export function eventReadCoordinate(
+  event: NostrEvent,
+  viewerPubkey: string,
+): ReadableUpdateView {
+  return {
+    id: event.id,
+    channelId: event.tags.find((tag) => tag[0] === "h")?.[1] ?? null,
+    threadId: eventHasThreadParent(event) ? eventThreadTarget(event) : null,
+    createdAt: event.created_at,
+    isOwn: event.pubkey === viewerPubkey,
+  };
+}
 
 function eventReferences(event: NostrEvent): string[][] {
   return event.tags.filter(

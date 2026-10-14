@@ -43,6 +43,7 @@ export type NavigationCandidateView = {
 
 export type NavigationWorkspaceView = {
   candidates: NavigationCandidateView[];
+  inbox?: Pick<InboxWorkspaceView, "items" | "generatedAt">;
   appDataEvents: NostrEvent[];
   generatedAt: number;
 };
@@ -106,7 +107,17 @@ export type ThreadsWorkspaceView = {
 
 export type InboxCategory = "mention" | "needs_action" | "thread";
 
+/** Read coordinates for each update, including updates hidden by grouping. */
+export type ReadableUpdateView = {
+  id: string;
+  channelId: string | null;
+  threadId: string | null;
+  createdAt: number;
+  isOwn: boolean;
+};
+
 export type InboxItemView = {
+  updates: ReadableUpdateView[];
   id: string;
   conversationId: string;
   channel: ChannelView | null;
@@ -134,6 +145,7 @@ export type ActivityItemKind =
   | "job_result";
 
 export type ActivityItemView = {
+  updates: ReadableUpdateView[];
   id: string;
   conversationId: string;
   channel: ChannelView | null;

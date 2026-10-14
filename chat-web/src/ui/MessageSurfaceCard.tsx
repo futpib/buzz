@@ -5,7 +5,7 @@ import type { ComponentPropsWithoutRef, ReactNode } from "react";
 
 import type { ChannelView, ProfileView, ReactionView } from "@/server/types";
 import { Avatar } from "@/ui/Avatar";
-import { MessageBody } from "@/ui/MessageBody";
+import { ExpandableMessageBody } from "@/ui/ExpandableMessageBody";
 import { ViewLink } from "@/ui/ViewLink";
 
 import type { ReactionTarget } from "@/client/use-reactions";
@@ -32,6 +32,8 @@ export function MessageSurfaceCard({
   reactions = [],
   reactionTarget,
   timeLabel,
+  unreadCount = 0,
+  onMarkRead,
 }: {
   articleProps?: ArticleProps;
   author: ProfileView;
@@ -49,18 +51,23 @@ export function MessageSurfaceCard({
   reactions?: ReactionView[];
   reactionTarget?: ReactionTarget;
   timeLabel: ReactNode;
+  unreadCount?: number;
+  onMarkRead?: () => void;
 }) {
   const { className = "", ...rest } = articleProps ?? {};
   return (
     <article
       {...rest}
       aria-label={articleProps?.["aria-label"] ?? `Message from ${author.name}`}
-      className={`message-row message-surface-row${compact ? " message-row-compact" : ""}${className ? ` ${className}` : ""}`}
+      className={`message-row message-surface-row${unreadCount > 0 ? " message-row-unread" : ""}${compact ? " message-row-compact" : ""}${className ? ` ${className}` : ""}`}
     >
       <Avatar profile={author} small={compact} />
       <div className="message-content">
         <div className="message-meta">
           <strong>{author.name}</strong>
+          {unreadCount > 0 ? (
+            <span className="message-unread-label">{unreadCount} unread</span>
+          ) : null}
           {isOwn ? <span className="you-label">you</span> : null}
           {labels.map((label) => (
             <span key={label}>{label}</span>
@@ -70,7 +77,7 @@ export function MessageSurfaceCard({
           </time>
           {editedAt ? <span>edited</span> : null}
         </div>
-        <MessageBody channels={channels} content={content} preview />
+        <ExpandableMessageBody channels={channels} content={content} />
         {reactionTarget ? (
           <MessageReactions target={reactionTarget} reactions={reactions} />
         ) : reactions.length > 0 ? (
@@ -87,9 +94,18 @@ export function MessageSurfaceCard({
             ))}
           </ul>
         ) : null}
-        {footer || href ? (
+        {footer || href || onMarkRead ? (
           <div className="message-surface-footer">
             <span className="message-surface-detail">{footer}</span>
+            {onMarkRead && unreadCount > 0 ? (
+              <button
+                className="message-mark-read"
+                onClick={onMarkRead}
+                type="button"
+              >
+                Mark read
+              </button>
+            ) : null}
             {href ? (
               <ViewLink
                 className="message-surface-open"

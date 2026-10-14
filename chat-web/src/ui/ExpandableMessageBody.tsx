@@ -1,0 +1,65 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import type { ChannelView } from "@/server/types";
+import { MessageBody } from "@/ui/MessageBody";
+
+/** Keep the full message; constrain by available height, never character count. */
+export function ExpandableMessageBody({
+  channels,
+  content,
+}: {
+  channels: ChannelView[];
+  content: string;
+}) {
+  const id = useId();
+  const container = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+
+  useEffect(() => {
+    const element = container.current;
+    const inner = body.current;
+    if (!element || !inner) return;
+    const measure = () => {
+      if (!expanded)
+        setOverflowing(inner.scrollHeight > element.clientHeight + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    observer.observe(inner);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [expanded]);
+
+  return (
+    <div className="expandable-message">
+      <div
+        className={`message-surface-body${expanded ? " message-surface-body-expanded" : ""}`}
+        id={id}
+        onFocusCapture={() => setExpanded(true)}
+        ref={container}
+      >
+        <div ref={body}>
+          <MessageBody channels={channels} content={content} />
+        </div>
+      </div>
+      {overflowing || expanded ? (
+        <button
+          aria-controls={id}
+          aria-expanded={expanded}
+          className="message-expand-button"
+          onClick={() => setExpanded(!expanded)}
+          type="button"
+        >
+          {expanded ? "Show less" : "Show more"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
