@@ -169,7 +169,11 @@ export function makeReactionEvent(
     {
       kind: 7,
       created_at: createdAt,
-      tags: actionTags(credential, [["e", targetId]]),
+      // Add/remove/add within one second must not reuse a deleted event ID.
+      tags: actionTags(credential, [
+        ["e", targetId],
+        ["client_nonce", crypto.randomUUID()],
+      ]),
       content: value,
     },
     secretKey(credential.nsec),

@@ -116,11 +116,13 @@ test("every message index surface uses the canonical rich body", () => {
       item: activity,
     }),
     createElement(SentRow, {
+      expectedPubkey: author.pubkey,
       channels: [channel],
       generatedAt: 120_000,
       item: sent,
     }),
     createElement(ThreadSurfaceRow, {
+      expectedPubkey: author.pubkey,
       channels: [channel],
       generatedAt: 120_000,
       summary: thread,

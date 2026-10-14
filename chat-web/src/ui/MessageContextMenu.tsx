@@ -23,15 +23,16 @@ import {
   loadSigningCredential,
   makeDeletionEvent,
   makeMessageEditEvent,
-  makeReactionEvent,
   makePinEvent,
 } from "@/client/identity";
-import type { MessageView, NostrEvent, ReactionView } from "@/server/types";
+import type { MessageView } from "@/server/types";
 import { ChannelPinsContext } from "@/ui/PinnedMessages";
 import { EmojiReactionPicker } from "@/ui/EmojiReactionPicker";
 
 import { useMentions } from "@/client/use-mentions";
 import { MentionSuggestions } from "@/ui/MentionSuggestions";
+
+import { publishAction, returnToLogin } from "@/client/message-actions";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "🔥"] as const;
 
@@ -63,74 +64,6 @@ async function copyText(value: string): Promise<void> {
   }
 }
 
-async function returnToLogin(): Promise<void> {
-  await fetch("/api/auth/logout", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-  }).catch(() => undefined);
-  window.location.assign(
-    `/login?next=${encodeURIComponent(location.pathname + location.search)}`,
-  );
-}
-
-async function publishAction(
-  event: NostrEvent,
-  channelId: string,
-): Promise<void> {
-  const response = await fetch("/api/message-actions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ event, channelId }),
-  });
-  if (response.status === 401) {
-    await returnToLogin();
-    throw new Error("Login required");
-  }
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      error?: string;
-    } | null;
-    throw new Error(body?.error || "Message action failed");
-  }
-}
-
-function optimisticReaction(
-  reactions: ReactionView[],
-  emoji: string,
-  ownEventId: string | null,
-): ReactionView[] {
-  const current = reactions.find((reaction) => reaction.emoji === emoji);
-  if (ownEventId) {
-    if (current) {
-      return reactions.map((reaction) =>
-        reaction.emoji === emoji
-          ? {
-              ...reaction,
-              count: reaction.count + (reaction.reactedByMe ? 0 : 1),
-              reactedByMe: true,
-              ownEventId,
-            }
-          : reaction,
-      );
-    }
-    return [...reactions, { emoji, count: 1, reactedByMe: true, ownEventId }];
-  }
-  if (!current) return reactions;
-  if (current.count <= 1) {
-    return reactions.filter((reaction) => reaction.emoji !== emoji);
-  }
-  return reactions.map((reaction) =>
-    reaction.emoji === emoji
-      ? {
-          emoji,
-          count: reaction.count - 1,
-          reactedByMe: false,
-        }
-      : reaction,
-  );
-}
-
 export function MessageContextMenu({
   channelId,
   close,
@@ -143,6 +76,8 @@ export function MessageContextMenu({
   onUnreadChange,
   onReply,
   point,
+  onToggleReaction,
+  reactionPending,
 }: {
   channelId: string;
   close: () => void;
@@ -155,6 +90,8 @@ export function MessageContextMenu({
   onUnreadChange: (unread: boolean) => void;
   onReply?: () => void;
   point: MenuPoint;
+  onToggleReaction: (emoji: string) => Promise<void>;
+  reactionPending: boolean;
 }) {
   const pins = useContext(ChannelPinsContext);
   const ownPinIds =
@@ -258,27 +195,7 @@ export function MessageContextMenu({
 
   const toggleReaction = (emoji: string) =>
     run("reaction", async () => {
-      const existing = message.reactions.find(
-        (reaction) => reaction.emoji === emoji && reaction.reactedByMe,
-      );
-      const signingCredential = await credential();
-      if (existing?.ownEventId) {
-        const event = makeDeletionEvent(signingCredential, {
-          targetId: existing.ownEventId,
-        });
-        await publishAction(event, channelId);
-        onChange({
-          ...message,
-          reactions: optimisticReaction(message.reactions, emoji, null),
-        });
-      } else {
-        const event = makeReactionEvent(signingCredential, message.id, emoji);
-        await publishAction(event, channelId);
-        onChange({
-          ...message,
-          reactions: optimisticReaction(message.reactions, emoji, event.id),
-        });
-      }
+      await onToggleReaction(emoji);
       close();
     });
 
@@ -328,7 +245,7 @@ export function MessageContextMenu({
                       ? "selected"
                       : undefined
                   }
-                  disabled={Boolean(pending)}
+                  disabled={Boolean(pending) || reactionPending}
                   key={emoji}
                   onClick={() => void toggleReaction(emoji)}
                   type="button"
@@ -340,7 +257,7 @@ export function MessageContextMenu({
                 aria-controls="message-reaction-picker"
                 aria-expanded={expandedEmoji}
                 aria-label="More reactions"
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() => {
                   const next = !expandedEmojiRef.current;
                   expandedEmojiRef.current = next;
@@ -354,14 +271,14 @@ export function MessageContextMenu({
             {expandedEmoji ? (
               <div id="message-reaction-picker">
                 <EmojiReactionPicker
-                  disabled={Boolean(pending)}
+                  disabled={Boolean(pending) || reactionPending}
                   onSelect={(emoji) => void toggleReaction(emoji)}
                 />
               </div>
             ) : null}
             <div className="message-menu-actions" role="menu">
               <button
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() =>
                   void run("pin", async () => {
                     const signer = await credential();
@@ -391,7 +308,7 @@ export function MessageContextMenu({
               </button>
               {onReply ? (
                 <button
-                  disabled={Boolean(pending)}
+                  disabled={Boolean(pending) || reactionPending}
                   onClick={() => {
                     close();
                     onReply();
@@ -404,7 +321,7 @@ export function MessageContextMenu({
                 </button>
               ) : null}
               <button
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() => {
                   onUnreadChange(!isUnread);
                   close();
@@ -421,7 +338,7 @@ export function MessageContextMenu({
               </button>
               {message.isOwn ? (
                 <button
-                  disabled={Boolean(pending)}
+                  disabled={Boolean(pending) || reactionPending}
                   onClick={() => setMode("edit")}
                   role="menuitem"
                   type="button"
@@ -431,7 +348,7 @@ export function MessageContextMenu({
                 </button>
               ) : null}
               <button
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() =>
                   void run("copy", async () => {
                     await copyText(message.content);
@@ -445,7 +362,7 @@ export function MessageContextMenu({
                 Copy text
               </button>
               <button
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() =>
                   void run("link", async () => {
                     await copyText(messageLink(channelId, message));
@@ -459,7 +376,7 @@ export function MessageContextMenu({
                 Copy link
               </button>
               <button
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() => {
                   onFollowChange(!isFollowing);
                   close();
@@ -480,7 +397,7 @@ export function MessageContextMenu({
               {message.isOwn ? (
                 <button
                   className="destructive"
-                  disabled={Boolean(pending)}
+                  disabled={Boolean(pending) || reactionPending}
                   onClick={() => setMode("delete")}
                   role="menuitem"
                   type="button"
@@ -523,7 +440,7 @@ export function MessageContextMenu({
               <h3>Edit message</h3>
               <button
                 aria-label="Cancel edit"
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() => setMode("actions")}
                 type="button"
               >
@@ -538,7 +455,7 @@ export function MessageContextMenu({
                 mentions.onKeyDown(event);
               }}
               aria-label="Message text"
-              disabled={Boolean(pending)}
+              disabled={Boolean(pending) || reactionPending}
               maxLength={65_536}
               onChange={(event) =>
                 mentions.onChange(
@@ -551,7 +468,7 @@ export function MessageContextMenu({
             />
             <div className="message-menu-form-buttons">
               <button
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() => setMode("actions")}
                 type="button"
               >
@@ -578,7 +495,7 @@ export function MessageContextMenu({
             <p>This removes the message for everyone. This cannot be undone.</p>
             <div className="message-menu-form-buttons">
               <button
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() => setMode("actions")}
                 type="button"
               >
@@ -586,7 +503,7 @@ export function MessageContextMenu({
               </button>
               <button
                 className="destructive"
-                disabled={Boolean(pending)}
+                disabled={Boolean(pending) || reactionPending}
                 onClick={() =>
                   void run("delete", async () => {
                     const signingCredential = await credential();

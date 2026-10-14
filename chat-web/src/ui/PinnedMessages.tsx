@@ -8,9 +8,11 @@ import { MessageSurfaceCard } from "@/ui/MessageSurfaceCard";
 export const ChannelPinsContext = createContext<PinnedMessageView[]>([]);
 
 export function PinnedMessages({
+  expectedPubkey,
   channel,
   channels,
 }: {
+  expectedPubkey: string;
   channel: ChannelView;
   channels: ChannelView[];
 }) {
@@ -63,6 +65,11 @@ export function PinnedMessages({
               createdAt={pin.message.createdAt}
               editedAt={pin.message.editedAt}
               reactions={pin.message.reactions}
+              reactionTarget={{
+                messageId: pin.message.id,
+                channelId: channel.id,
+                expectedPubkey,
+              }}
               timeLabel={new Date(
                 pin.message.createdAt * 1000,
               ).toLocaleDateString()}

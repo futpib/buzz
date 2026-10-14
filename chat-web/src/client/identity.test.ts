@@ -88,7 +88,11 @@ test("browser message actions match Android's signed relay shapes", () => {
     assert.equal(JSON.stringify(event).includes(credential.nsec), false);
     assert.deepEqual(event.tags.at(-1), credential.authTag);
   }
-  assert.deepEqual(reaction.tags.slice(0, -1), [["e", targetId]]);
+  assert.deepEqual(reaction.tags[0], ["e", targetId]);
+  assert.equal(reaction.tags[1][0], "client_nonce");
+  const readded = makeReactionEvent(credential, targetId, "🔥", createdAt);
+  assert.notEqual(readded.id, reaction.id);
+  assert.ok(verifyEvent(readded));
   assert.deepEqual(edit.tags.slice(0, -1), [
     ["h", channelId],
     ["e", targetId],

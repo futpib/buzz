@@ -734,6 +734,7 @@ export function WorkspaceShell({
             </div>
             <div className="header-actions">
               <PinnedMessages
+                expectedPubkey={initial.identity.pubkey}
                 channel={initial.selectedChannel}
                 channels={initial.channels}
               />

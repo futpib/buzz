@@ -36,12 +36,14 @@ function relativeTime(timestamp: number, now: number): string {
 }
 
 export function ThreadSurfaceRow({
+  expectedPubkey,
   channels,
   generatedAt,
   summary: { activityAt, channel, root },
   unread,
 }: {
   channels: ThreadsWorkspaceView["channels"];
+  expectedPubkey: string;
   generatedAt: number;
   summary: ThreadSummaryView;
   unread: Pick<ChannelNavigationMeta, "unreadCount" | "highPriorityCount">;
@@ -79,6 +81,11 @@ export function ThreadSurfaceRow({
       labels={[`#${channel.name}`]}
       openLabel="Open thread"
       reactions={root.reactions}
+      reactionTarget={{
+        messageId: root.id,
+        channelId: channel.id,
+        expectedPubkey,
+      }}
       timeLabel={relativeTime(activityAt, generatedAt)}
     />
   );
@@ -173,6 +180,7 @@ export function ThreadsShell({ initial }: { initial: ThreadsWorkspaceView }) {
               );
               return (
                 <ThreadSurfaceRow
+                  expectedPubkey={view.identity.pubkey}
                   channels={view.channels}
                   generatedAt={view.generatedAt}
                   key={summary.root.id}

@@ -31,11 +31,13 @@ function relativeTime(timestamp: number, now: number): string {
 }
 
 export function SentRow({
+  expectedPubkey,
   channels,
   generatedAt,
   item,
 }: {
   channels: SentWorkspaceView["channels"];
+  expectedPubkey: string;
   generatedAt: number;
   item: SentItemView;
 }) {
@@ -58,6 +60,11 @@ export function SentRow({
       isOwn={message.isOwn}
       labels={[message.parentId ? "Reply" : "Message", `#${item.channel.name}`]}
       reactions={message.reactions}
+      reactionTarget={{
+        messageId: message.id,
+        channelId: item.channel.id,
+        expectedPubkey,
+      }}
       timeLabel={relativeTime(message.createdAt, generatedAt)}
     />
   );
@@ -127,6 +134,7 @@ export function SentShell({ initial }: { initial: SentWorkspaceView }) {
           ) : (
             view.items.map((item) => (
               <SentRow
+                expectedPubkey={view.identity.pubkey}
                 channels={view.channels}
                 generatedAt={view.generatedAt}
                 item={item}

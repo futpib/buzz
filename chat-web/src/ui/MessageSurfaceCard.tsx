@@ -8,6 +8,9 @@ import { Avatar } from "@/ui/Avatar";
 import { MessageBody } from "@/ui/MessageBody";
 import { ViewLink } from "@/ui/ViewLink";
 
+import type { ReactionTarget } from "@/client/use-reactions";
+import { MessageReactions } from "@/ui/ReactionList";
+
 type ArticleProps = Omit<ComponentPropsWithoutRef<"article">, "children"> & {
   [key: `data-${string}`]: string | number | undefined;
 };
@@ -27,6 +30,7 @@ export function MessageSurfaceCard({
   onOpen,
   openLabel = "Open message",
   reactions = [],
+  reactionTarget,
   timeLabel,
 }: {
   articleProps?: ArticleProps;
@@ -43,6 +47,7 @@ export function MessageSurfaceCard({
   onOpen?: () => void;
   openLabel?: string;
   reactions?: ReactionView[];
+  reactionTarget?: ReactionTarget;
   timeLabel: ReactNode;
 }) {
   const { className = "", ...rest } = articleProps ?? {};
@@ -66,7 +71,9 @@ export function MessageSurfaceCard({
           {editedAt ? <span>edited</span> : null}
         </div>
         <MessageBody channels={channels} content={content} preview />
-        {reactions.length > 0 ? (
+        {reactionTarget ? (
+          <MessageReactions target={reactionTarget} reactions={reactions} />
+        ) : reactions.length > 0 ? (
           <ul className="reaction-list" aria-label="Reactions">
             {reactions.map((reaction) => (
               <li

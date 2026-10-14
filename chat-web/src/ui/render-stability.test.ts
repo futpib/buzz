@@ -107,6 +107,8 @@ test("live parent renders preserve message media and reaction-picker focus", asy
         expectedPubkey: "d".repeat(64),
         message,
         onChange: () => undefined,
+        onToggleReaction: async () => undefined,
+        reactionPending: false,
         isFollowing: false,
         isUnread: false,
         onFollowChange: () => undefined,

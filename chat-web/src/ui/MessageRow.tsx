@@ -15,6 +15,9 @@ import { MessageBody } from "@/ui/MessageBody";
 import { MessageContextMenu } from "@/ui/MessageContextMenu";
 import { ViewLink } from "@/ui/ViewLink";
 
+import { useReactions } from "@/client/use-reactions";
+import { ReactionList } from "@/ui/ReactionList";
+
 type MenuState = { x: number; y: number };
 
 function MessageTime({ timestamp }: { timestamp: number }) {
@@ -53,6 +56,11 @@ export function MessageRow({
   channels: ChannelView[];
   onUnreadChange?: (unread: boolean) => void;
 }) {
+  const reactions = useReactions(
+    { messageId: message.id, channelId, expectedPubkey },
+    message.reactions,
+    (next) => onMessageChange({ ...message, reactions: next }),
+  );
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [isUnread, setIsUnread] = useState(false);
   const [isFollowing, setIsFollowing] = useState(false);
@@ -212,20 +220,7 @@ export function MessageRow({
           <p className="message-reply-context">Replying to {replyingTo}</p>
         ) : null}
         <MessageBody channels={channels} content={message.content} />
-        {message.reactions.length > 0 ? (
-          <ul className="reaction-list" aria-label="Reactions">
-            {message.reactions.map((reaction) => (
-              <li
-                className={
-                  reaction.reactedByMe ? "reaction reaction-own" : "reaction"
-                }
-                key={reaction.emoji}
-              >
-                {reaction.emoji} {reaction.count}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        <ReactionList controller={reactions} />
         {!hideThreadLink && message.replyCount > 0 ? (
           <ViewLink
             aria-label={`${message.replyCount} ${message.replyCount === 1 ? "reply" : "replies"} to ${message.author.name}`}
@@ -277,7 +272,9 @@ export function MessageRow({
           expectedPubkey={expectedPubkey}
           isFollowing={isFollowing}
           isUnread={isUnread}
-          message={message}
+          message={{ ...message, reactions: reactions.reactions }}
+          onToggleReaction={reactions.toggle}
+          reactionPending={reactions.pending}
           onChange={onMessageChange}
           onFollowChange={(following) => {
             setIsFollowing(

@@ -126,6 +126,11 @@ up to 280px or 35% of the viewport height, then scroll internally. Deleting text
 or sending shrinks the input again; resizing the thread panel reflows it.
 Enter inserts a newline and Ctrl/Cmd+Enter sends.
 
+Click an existing reaction badge to add your reaction, or click a highlighted
+badge to remove yours. Counts preserve other members' reactions. Badges support
+keyboard and touch input in conversations, Threads, Sent, and pinned messages;
+pending writes disable repeated clicks and rejected writes show a retryable error.
+
 Channel, thread, and forum composers and the message editor support member
 mentions. Type `@` to search the current channel roster; choose with touch,
 click, Enter, or Tab, move with the arrow keys, and dismiss with Escape.
