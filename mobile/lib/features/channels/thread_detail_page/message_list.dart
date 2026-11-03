@@ -16,6 +16,8 @@ class _ThreadMessageList extends HookWidget {
   final bool isLoadingEarlierReplies;
   final Object? earlierRepliesError;
   final VoidCallback onLoadEarlierReplies;
+  final List<TypingEntry> inlineTyping;
+  final Set<String> knownAgents;
   final AsyncValue<List<NostrEvent>> relayReplyState;
   final VoidCallback onRetryReplies;
   final Map<String, DateTime> localSendAnimations;
@@ -50,6 +52,8 @@ class _ThreadMessageList extends HookWidget {
     required this.isLoadingEarlierReplies,
     required this.earlierRepliesError,
     required this.onLoadEarlierReplies,
+    required this.inlineTyping,
+    required this.knownAgents,
     required this.relayReplyState,
     required this.onRetryReplies,
     required this.localSendAnimations,
@@ -107,6 +111,7 @@ class _ThreadMessageList extends HookWidget {
           ),
           _ThreadMessage(
             message: head,
+            startsDay: true,
             channelNames: channelNames,
             channelId: channelId,
             currentPubkey: currentPubkey,
@@ -164,6 +169,12 @@ class _ThreadMessageList extends HookWidget {
                 ),
               ),
             ),
+          if (replies.isEmpty && inlineTyping.isNotEmpty)
+            InlineAgentTyping(
+              channelId: channelId,
+              entries: inlineTyping,
+              knownAgents: knownAgents,
+            ),
         ],
       ),
     );
@@ -176,6 +187,27 @@ class _ThreadMessageList extends HookWidget {
     final headScrollPosition = useRef<ScrollPosition?>(null);
     const headIndex = 0;
     final tailAnchorIndex = replies.length + 1;
+
+    useIosScrollToTop(context, () {
+      if (!itemScrollController.isAttached) return;
+      onUserScrollStart();
+      if (MediaQuery.disableAnimationsOf(context)) {
+        itemScrollController.jumpTo(index: 0);
+        onUserScrollEnd();
+      } else {
+        unawaited(
+          itemScrollController
+              .scrollTo(
+                index: 0,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutCubic,
+              )
+              .whenComplete(() {
+                if (context.mounted) onUserScrollEnd();
+              }),
+        );
+      }
+    });
 
     return LaidOutViewportReporter(
       viewport: viewport,
@@ -248,11 +280,26 @@ class _ThreadMessageList extends HookWidget {
                           reply.createdAt,
                         );
                         final showAuthor =
+                            reply.hasAttachments ||
+                            previousReply?.hasAttachments == true ||
                             previousReply == null ||
                             showDayDivider ||
                             previousReply.pubkey.toLowerCase() !=
                                 reply.pubkey.toLowerCase() ||
                             (reply.createdAt - previousReply.createdAt) > 300;
+
+                        final nextReply =
+                            chronologicalIndex + 1 < replies.length
+                            ? replies[chronologicalIndex + 1]
+                            : null;
+                        final showAvatar =
+                            reply.hasAttachments ||
+                            nextReply?.hasAttachments == true ||
+                            nextReply == null ||
+                            !isSameDay(reply.createdAt, nextReply.createdAt) ||
+                            nextReply.pubkey.toLowerCase() !=
+                                reply.pubkey.toLowerCase() ||
+                            nextReply.createdAt - reply.createdAt > 300;
 
                         // Check if this reply itself has children (nested thread).
                         final nestedChildren = childrenByParent[reply.id];
@@ -264,6 +311,9 @@ class _ThreadMessageList extends HookWidget {
 
                         return trackActiveScrollPosition(
                           LocalMessageSendTransition(
+                            messageId: reply.id,
+                            channelId: channelId,
+                            threadHeadId: head.id,
                             key: ValueKey('thread-message-send-${reply.id}'),
                             animate: isRecentLocalMessageSendAnimation(
                               localSendAnimations,
@@ -289,10 +339,18 @@ class _ThreadMessageList extends HookWidget {
                                     ),
                                   _ThreadMessage(
                                     message: reply,
+                                    startsDay: showDayDivider,
+                                    endsDay:
+                                        nextReply != null &&
+                                        !isSameDay(
+                                          reply.createdAt,
+                                          nextReply.createdAt,
+                                        ),
                                     channelNames: channelNames,
                                     channelId: channelId,
                                     currentPubkey: currentPubkey,
                                     showAuthor: showAuthor,
+                                    showAvatar: showAvatar,
                                     isHighlighted:
                                         reply.id == highlightedMessageId,
                                     allMessages: allMessages,
@@ -310,6 +368,13 @@ class _ThreadMessageList extends HookWidget {
                                       currentPubkey: currentPubkey,
                                       isMember: isMember,
                                       isArchived: isArchived,
+                                    ),
+                                  if (nextReply == null &&
+                                      inlineTyping.isNotEmpty)
+                                    InlineAgentTyping(
+                                      channelId: channelId,
+                                      entries: inlineTyping,
+                                      knownAgents: knownAgents,
                                     ),
                                 ],
                               ),

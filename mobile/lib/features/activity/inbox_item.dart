@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../../shared/relay/nostr_models.dart';
+import '../../shared/relay/thread_reference.dart';
+import '../../shared/relay/nostr_models.dart' show isBroadcastReplyTags;
 import 'feed_item.dart';
 
 /// Inbox filters, mirroring desktop's `InboxFilter` in
@@ -27,10 +28,10 @@ int categoryPriority(String category) {
   };
 }
 
-/// Thread reference from NIP-10 tags — desktop's `getThreadReference`.
+/// Validated, lowercase thread IDs shared with timeline navigation.
 ({String? parentId, String? rootId}) threadReferenceOf(
   List<List<String>> tags,
-) => threadReferenceFromTags(tags);
+) => parseThreadReference(tags);
 
 /// Broadcast replies surface at the channel top level — desktop's
 /// `isBroadcastReply`.
@@ -100,20 +101,18 @@ class InboxItem {
     return null;
   }
 
-  /// The event the row should deep-link to: the oldest event in the group
-  /// newer than [readAt] (oldest unread), falling back to the latest event.
-  FeedItem deepLinkTarget(int? readAt) {
-    if (readAt != null) {
-      FeedItem? oldestUnread;
-      for (final candidate in groupItems) {
-        if (candidate.createdAt <= readAt) continue;
-        if (oldestUnread == null ||
-            candidate.createdAt < oldestUnread.createdAt) {
-          oldestUnread = candidate;
-        }
+  /// The event the row should deep-link to: the oldest grouped event that
+  /// [isRead] rejects (oldest unread), falling back to the latest event.
+  FeedItem deepLinkTarget(bool Function(FeedItem event) isRead) {
+    FeedItem? oldestUnread;
+    for (final candidate in groupItems) {
+      if (isRead(candidate)) continue;
+      if (oldestUnread == null ||
+          candidate.createdAt < oldestUnread.createdAt) {
+        oldestUnread = candidate;
       }
-      if (oldestUnread != null) return oldestUnread;
     }
+    if (oldestUnread != null) return oldestUnread;
     return item;
   }
 }
@@ -227,45 +226,4 @@ List<InboxItem> buildInboxItems(
 
   rows.sort((a, b) => b.latestActivityAt.compareTo(a.latestActivityAt));
   return rows;
-}
-
-/// Date-bucket label for section headers — desktop's `groupInboxItems`:
-/// Today / Yesterday / weekday (within 7 days) / short date.
-String inboxDayLabel(int unixSeconds, {DateTime? now}) {
-  final current = now ?? DateTime.now();
-  final date = DateTime.fromMillisecondsSinceEpoch(unixSeconds * 1000);
-  final today = DateTime(current.year, current.month, current.day);
-  final day = DateTime(date.year, date.month, date.day);
-  final dayDiff = today.difference(day).inDays;
-
-  if (dayDiff == 0) return 'Today';
-  if (dayDiff == 1) return 'Yesterday';
-  if (dayDiff < 7 && dayDiff > 0) {
-    const weekdays = [
-      'Monday',
-      'Tuesday',
-      'Wednesday',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Sunday',
-    ];
-    return weekdays[date.weekday - 1];
-  }
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  final label = '${months[date.month - 1]} ${date.day}';
-  return date.year == current.year ? label : '$label, ${date.year}';
 }
