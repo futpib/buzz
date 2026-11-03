@@ -1972,6 +1972,7 @@ mod tests {
 
             let mut config = crate::config::Config::for_test();
             config.database_url = crate::test_support::database_url();
+            config.media.max_image_bytes = 1;
             config.redis_url =
                 std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
             config.relay_url = "wss://nip-fi-media-test.local".to_string();
@@ -2061,6 +2062,7 @@ mod tests {
         async fn media_off_test_state() -> Option<Arc<AppState>> {
             let mut config = crate::config::Config::for_test();
             config.database_url = crate::test_support::database_url();
+            config.media.max_image_bytes = 1;
             config.redis_url =
                 std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
             config.relay_url = "wss://nip-fi-media-off.local".to_string();
@@ -2214,14 +2216,11 @@ mod tests {
             (status, resp_headers, resp_body)
         }
 
-        /// Upload body that both upload routes reject deterministically before
-        /// any storage call: the ID3 magic sniffs as `audio/mpeg`, which
-        /// `validate_file_content` refuses on `/upload` and `upload_blob_result`
-        /// refuses as `DisallowedContentType` on `/media/upload`.  Both map to
-        /// 415 JSON (`buzz-media/src/error.rs`), after admission, the serving
-        /// lease, and the body read, but before any storage call.
-        const AUDIO_BODY: &[u8] = b"ID3\x04\x00\x00\x00\x00\x00\x00";
-        const AUDIO_REJECTION: &[u8] = br#"{"error":"disallowed content type: audio/mpeg"}"#;
+        /// A recognized PNG header larger than the fixture's one-byte image cap.
+        /// Both routes reject it after admission and the body read, before
+        /// image decoding or storage.
+        const UPLOAD_BODY: &[u8] = b"\x89PNG\r\n\x1a\n";
+        const UPLOAD_REJECTION: &[u8] = br#"{"error":"file too large: 8 bytes (max 1)"}"#;
 
         fn sha256_hex(bytes: &[u8]) -> String {
             use sha2::Digest as _;
@@ -2272,13 +2271,13 @@ mod tests {
             authorization: &[&str],
             assertion: Option<&str>,
         ) -> (StatusCode, axum::http::HeaderMap, bytes::Bytes) {
-            let sha = sha256_hex(AUDIO_BODY);
+            let sha = sha256_hex(UPLOAD_BODY);
             upload_request_with(
                 rt,
                 state,
                 route,
                 host,
-                (Some(&sha), AUDIO_BODY),
+                (Some(&sha), UPLOAD_BODY),
                 authorization,
                 assertion,
             )
@@ -2381,14 +2380,14 @@ mod tests {
 
         /// Valid same-key assertion, the same valid proof twice → 403 from the
         /// cardinality gate.  Removing the gate admits the first proof and the
-        /// request reaches the exact 415 of the same-key control below.
+        /// request reaches the exact 413 of the same-key control below.
         #[test]
         #[ignore = "requires Postgres"]
         fn upload_enforce_duplicate_proof_is_403_cardinality() {
             let (rt, state, host) = media_fixture(media_enforce_test_state());
             let keys = Keys::generate();
             let assertion = signed_assertion(&keys.public_key().to_hex());
-            let proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(AUDIO_BODY));
+            let proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(UPLOAD_BODY));
             for route in UPLOAD_ROUTES {
                 assert_exact_response(
                     &upload_request(
@@ -2410,14 +2409,14 @@ mod tests {
 
         /// Valid assertion for `key_a`, valid proof signed by `key_b` → the
         /// handler's key-pairing check denies 403 `authorization denied\n`.
-        /// Removing key pairing lets the request reach the exact 415 below.
+        /// Removing key pairing lets the request reach the exact 413 below.
         #[test]
         #[ignore = "requires Postgres"]
         fn upload_enforce_mismatched_key_is_handler_403() {
             let (rt, state, host) = media_fixture(media_enforce_test_state());
             let assertion = signed_assertion(&Keys::generate().public_key().to_hex());
             let proof =
-                blossom_upload_auth_value(&Keys::generate(), &host, &sha256_hex(AUDIO_BODY));
+                blossom_upload_auth_value(&Keys::generate(), &host, &sha256_hex(UPLOAD_BODY));
             for route in UPLOAD_ROUTES {
                 assert_exact_response(
                     &upload_request(&rt, &state, route, &host, &[&proof], Some(&assertion)),
@@ -2431,7 +2430,7 @@ mod tests {
         }
 
         /// Same-key assertion + proof → admission passes and the request reaches
-        /// content validation: exact 415 `AUDIO_REJECTION` on both routes, with
+        /// content validation: exact 413 `UPLOAD_REJECTION` on both routes, with
         /// no dependence on storage.
         #[test]
         #[ignore = "requires Postgres"]
@@ -2439,14 +2438,14 @@ mod tests {
             let (rt, state, host) = media_fixture(media_enforce_test_state());
             let keys = Keys::generate();
             let assertion = signed_assertion(&keys.public_key().to_hex());
-            let proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(AUDIO_BODY));
+            let proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(UPLOAD_BODY));
             for route in UPLOAD_ROUTES {
                 assert_exact_response(
                     &upload_request(&rt, &state, route, &host, &[&proof], Some(&assertion)),
-                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    StatusCode::PAYLOAD_TOO_LARGE,
                     "application/json",
                     None,
-                    AUDIO_REJECTION,
+                    UPLOAD_REJECTION,
                     &format!("{route}: same-key admission"),
                 );
             }
@@ -2454,7 +2453,7 @@ mod tests {
 
         /// Off mode skips the cardinality gate and `HeaderMap::get` takes the
         /// first Authorization value.  A single valid proof and a
-        /// valid-first/malformed-second pair both reach the exact 415; applying
+        /// valid-first/malformed-second pair both reach the exact 413; applying
         /// cardinality in Off mode would return 403, and last-value selection
         /// would return the legacy 401 JSON.
         #[test]
@@ -2462,7 +2461,7 @@ mod tests {
         fn upload_off_duplicate_auth_takes_first_value() {
             let (rt, state, host) = media_fixture(media_off_test_state());
             let proof =
-                blossom_upload_auth_value(&Keys::generate(), &host, &sha256_hex(AUDIO_BODY));
+                blossom_upload_auth_value(&Keys::generate(), &host, &sha256_hex(UPLOAD_BODY));
             for (authorization, context) in [
                 (vec![proof.as_str()], "single proof"),
                 (
@@ -2472,10 +2471,10 @@ mod tests {
             ] {
                 assert_exact_response(
                     &upload_request(&rt, &state, "/upload", &host, &authorization, None),
-                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    StatusCode::PAYLOAD_TOO_LARGE,
                     "application/json",
                     None,
-                    AUDIO_REJECTION,
+                    UPLOAD_REJECTION,
                     &format!("Off {context}"),
                 );
             }
@@ -3510,7 +3509,7 @@ mod tests {
         //   resource boundaries are reachable: with permits held → exact 429
         //   `upload concurrency limit reached` (`acquire_upload_permit` →
         //   `buzz-media/src/error.rs`); with permits free → body polled and
-        //   exact 415 `AUDIO_REJECTION`.
+        //   exact 413 `UPLOAD_REJECTION`.
         #[test]
         #[ignore = "requires Postgres"]
         fn upload_enforce_denial_does_not_poll_body_or_consume_permit() {
@@ -3552,7 +3551,7 @@ mod tests {
 
             let key_a = Keys::generate();
             let key_b = Keys::generate();
-            let sha256 = sha256_hex(AUDIO_BODY);
+            let sha256 = sha256_hex(UPLOAD_BODY);
             let proof_b = blossom_upload_auth_value(&key_b, &host, &sha256);
             let mismatched_assertion = signed_assertion(&key_a.public_key().to_hex());
             let same_key_assertion = signed_assertion(&key_b.public_key().to_hex());
@@ -3578,7 +3577,7 @@ mod tests {
                         format!("Bearer {assertion}"),
                     )
                     .body(Body::new(CountingBody {
-                        inner: Some(bytes::Bytes::from_static(AUDIO_BODY)),
+                        inner: Some(bytes::Bytes::from_static(UPLOAD_BODY)),
                         polls: Arc::clone(&polls),
                     }))
                     .expect("build request");
@@ -3648,14 +3647,14 @@ mod tests {
             assert_eq!(polls, 0, "permit rejection precedes the body read");
             drop(held);
 
-            // ── Admitted request, permits free: body read, exact 415 ────────
+            // ── Admitted request, permits free: body read, exact 413 ────────
             let (response, polls) = send(&same_key_assertion);
             assert_exact_response(
                 &response,
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                StatusCode::PAYLOAD_TOO_LARGE,
                 "application/json",
                 None,
-                AUDIO_REJECTION,
+                UPLOAD_REJECTION,
                 "admitted request, permits free",
             );
             assert!(polls > 0, "admitted upload MUST read the instrumented body");
@@ -3672,10 +3671,10 @@ mod tests {
         // pre-NIP-FI Permissive one.  Each proof below is accepted by
         // Permissive and rejected by Strict (lifetime > 60s, or no `server`
         // tag), so reverting `blossom_strictness_from_state` to Permissive
-        // turns the Enforce denials into the 415 the Off cases pin.
+        // turns the Enforce denials into the 413 the Off cases pin.
 
         fn permissive_only_upload_proofs(keys: &Keys, host: &str) -> [(String, &'static str); 2] {
-            let sha = sha256_hex(AUDIO_BODY);
+            let sha = sha256_hex(UPLOAD_BODY);
             [
                 (
                     blossom_upload_auth_value_with(keys, Some(host), &sha, 300),
@@ -3751,10 +3750,10 @@ mod tests {
                 for route in UPLOAD_ROUTES {
                     assert_exact_response(
                         &upload_request(&rt, &state, route, &host, &[&proof], None),
-                        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                        StatusCode::PAYLOAD_TOO_LARGE,
                         "application/json",
                         None,
-                        AUDIO_REJECTION,
+                        UPLOAD_REJECTION,
                         &format!("Off {route}: {case}"),
                     );
                 }
@@ -3835,7 +3834,7 @@ mod tests {
             let (rt, state, host) = media_fixture(media_off_test_state());
             let keys = Keys::generate();
             let read_sha = "a".repeat(64);
-            let upload_sha = sha256_hex(AUDIO_BODY);
+            let upload_sha = sha256_hex(UPLOAD_BODY);
             for (extra, rejected) in [(&["t", ""][..], true), (&["t"][..], false)] {
                 for (verb_first, order) in [(true, "verb first"), (false, "verb last")] {
                     let t_tags = |verb: &'static str| -> Vec<&[&str]> {
@@ -3883,10 +3882,10 @@ mod tests {
                         } else {
                             assert_exact_response(
                                 &response,
-                                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                                StatusCode::PAYLOAD_TOO_LARGE,
                                 "application/json",
                                 None,
-                                AUDIO_REJECTION,
+                                UPLOAD_REJECTION,
                                 &format!("{context} {route}"),
                             );
                         }
@@ -3909,30 +3908,34 @@ mod tests {
         ];
 
         fn assert_upload_hash_denials(enforce: bool) {
-            let (rt, state, host) = if enforce {
+            let (rt, mut state, host) = if enforce {
                 media_fixture(media_enforce_test_state())
             } else {
                 media_fixture(media_off_test_state())
             };
+            // Hash checks need a body that passes content validation.
+            mutate_state(&mut state, |c| {
+                c.media.max_image_bytes = PNG_BODY.len() as u64
+            });
             let keys = Keys::generate();
             let assertion = signed_assertion(&keys.public_key().to_hex());
             let assertion = enforce.then_some(assertion.as_str());
-            let audio_sha = sha256_hex(AUDIO_BODY);
+            let audio_sha = sha256_hex(UPLOAD_BODY);
             let other_sha = "b".repeat(64);
             let audio_proof = blossom_upload_auth_value(&keys, &host, &audio_sha);
             let other_proof = blossom_upload_auth_value(&keys, &host, &other_sha);
             /// `X-SHA-256` header value and request body.
             type HashRequest<'a> = (Option<&'a str>, &'a [u8]);
             let cases: [(&str, HashRequest, &str); 4] = [
-                ("X-SHA-256 missing", (None, AUDIO_BODY), &audio_proof),
+                ("X-SHA-256 missing", (None, UPLOAD_BODY), &audio_proof),
                 (
                     "X-SHA-256 malformed",
-                    (Some("not-hex"), AUDIO_BODY),
+                    (Some("not-hex"), UPLOAD_BODY),
                     &audio_proof,
                 ),
                 (
                     "X-SHA-256 not in signed x",
-                    (Some(&other_sha), AUDIO_BODY),
+                    (Some(&other_sha), UPLOAD_BODY),
                     &audio_proof,
                 ),
                 (
@@ -3997,7 +4000,7 @@ mod tests {
             mutate_state(&mut state, |c| c.nip_fi.mode = NipFiMode::DenyProtected);
             let keys = Keys::generate();
             let class = buzz_auth::DenialClass::AuthorizationUnavailable;
-            let upload_proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(AUDIO_BODY));
+            let upload_proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(UPLOAD_BODY));
             let read_proof = blossom_get_auth_value(&keys, &host, &"a".repeat(64));
             for (response, context) in [
                 (
@@ -4027,7 +4030,7 @@ mod tests {
             mutate_state(&mut state, |c| c.require_relay_membership = true);
             let keys = Keys::generate();
             let assertion = signed_assertion(&keys.public_key().to_hex());
-            let upload_proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(AUDIO_BODY));
+            let upload_proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(UPLOAD_BODY));
             let read_proof = blossom_get_auth_value(&keys, &host, &"a".repeat(64));
             for (response, context) in [
                 (
@@ -4071,7 +4074,7 @@ mod tests {
             let (rt, mut state, host) = media_fixture(media_off_test_state());
             mutate_state(&mut state, |c| c.require_relay_membership = true);
             let keys = Keys::generate();
-            let upload_proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(AUDIO_BODY));
+            let upload_proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(UPLOAD_BODY));
             let read_proof = blossom_get_auth_value(&keys, &host, &"a".repeat(64));
             for (response, context) in [
                 (
@@ -4164,7 +4167,8 @@ mod tests {
                 let keys = Keys::generate();
                 let assertion =
                     assertion_for.then(|| signed_assertion(&keys.public_key().to_hex()));
-                let upload_proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(AUDIO_BODY));
+                let upload_proof =
+                    blossom_upload_auth_value(&keys, &host, &sha256_hex(UPLOAD_BODY));
                 let read_proof = blossom_get_auth_value(&keys, &host, &"a".repeat(64));
                 let assertion = assertion.as_deref();
                 for (response, context) in [
