@@ -12,9 +12,13 @@ the judge must use only that input and must not call tools or investigate. The
 ACP session returns a structured verdict, which the bot applies
 deterministically. A pass gets a `👍`. A failure gets a `👎` and a corrective
 threaded reply that tags the author agent and tells it to continue. The rules
-check delivery completeness and avoidable handoffs. The latter fails only when
-the supplied context itself establishes a safe next step or existing convention;
-insufficient context and genuine user-only decisions pass.
+check delivery completeness, avoidable handoffs, and accidental literal escape
+sequences in prose. The escape rule asks the author to edit the existing message
+with real formatting while preserving intentional code, paths, regexes, Markdown
+escapes, and quoted examples. Normal JSON transport escaping is not a defect.
+The handoff rule fails only when the supplied context itself establishes a safe
+next step or existing convention; insufficient context and genuine user-only
+decisions pass.
 
 The same judge also runs at the harness's `completed` lifecycle boundary. It
 checks all user requests and subparts in the thread, including earlier requests
