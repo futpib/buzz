@@ -15,7 +15,7 @@ import {
 } from "@/ui/image-gallery";
 
 const RELAY_MEDIA_PATH =
-  /^\/media\/[0-9a-f]{64}(?:\.[a-z0-9]{1,8}|\.thumb\.jpg)?$/;
+  /^\/media\/[0-9a-f]{64}(?:\.[a-z0-9]{1,8}|\.thumb\.(?:jpg|webp))?$/;
 const protectedMediaCache = new Map<string, Promise<string>>();
 
 function protectedMediaUrl(src: string): URL | null {

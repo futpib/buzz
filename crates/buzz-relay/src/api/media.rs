@@ -2207,6 +2207,7 @@ mod tests {
             let mut config = crate::config::Config::for_test();
             config.database_url = crate::test_support::database_url();
             config.media.max_image_bytes = 1;
+            config.media.max_file_bytes = 1;
             config.redis_url =
                 std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
             config.relay_url = "wss://nip-fi-media-test.local".to_string();
@@ -2295,6 +2296,7 @@ mod tests {
             let mut config = crate::config::Config::for_test();
             config.database_url = crate::test_support::database_url();
             config.media.max_image_bytes = 1;
+            config.media.max_file_bytes = 1;
             config.redis_url =
                 std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
             config.relay_url = "wss://nip-fi-media-off.local".to_string();
@@ -2450,7 +2452,7 @@ mod tests {
         /// Both routes reject it after admission and the body read, before
         /// image decoding or storage.
         const UPLOAD_BODY: &[u8] = b"\x89PNG\r\n\x1a\n";
-        const UPLOAD_REJECTION: &[u8] = br#"{"error":"file too large: 8 bytes (max 1)"}"#;
+        const UPLOAD_REJECTION: &[u8] = br#"{"error":"file too large: 0 bytes (max 1)"}"#;
 
         fn sha256_hex(bytes: &[u8]) -> String {
             use sha2::Digest as _;
@@ -2833,7 +2835,7 @@ mod tests {
             let keys = Keys::generate();
             let proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(UPLOAD_BODY));
             let (status, lines) = upload_auth_lines(&rt, &state, &host, &proof, None);
-            assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
             assert_one_upload_line(&lines, "blossom", "success", None);
 
             let (rt, state, host) = media_fixture(media_enforce_test_state());
@@ -2841,7 +2843,7 @@ mod tests {
             let assertion = signed_assertion(&keys.public_key().to_hex());
             let proof = blossom_upload_auth_value(&keys, &host, &sha256_hex(UPLOAD_BODY));
             let (status, lines) = upload_auth_lines(&rt, &state, &host, &proof, Some(&assertion));
-            assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
             assert_one_upload_line(&lines, "nip_fi", "success", None);
         }
 
@@ -4866,6 +4868,7 @@ mod tests {
                 /// Upload [`PNG`] through the real route, apply `configure`, and delete its thumbnails.
                 fn new(configure: impl FnOnce(&mut crate::config::Config)) -> Self {
                     let (rt, mut state, host) = media_fixture(media_off_test_state());
+                    mutate_state(&mut state, |c| c.media.max_image_bytes = PNG.len() as u64);
                     let sha = sha256_hex(PNG);
                     let proof = blossom_upload_auth_value(&Keys::generate(), &host, &sha);
                     let (status, _, body) = upload_request_with(

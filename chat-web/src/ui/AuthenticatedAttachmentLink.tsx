@@ -11,7 +11,7 @@ import {
 import { sanitizeAttachmentFilename } from "@/shared/attachments";
 
 const RELAY_MEDIA_PATH =
-  /^\/media\/[0-9a-f]{64}(?:\.[a-z0-9]{1,8}|\.thumb\.jpg)?$/;
+  /^\/media\/[0-9a-f]{64}(?:\.[a-z0-9]{1,8}|\.thumb\.(?:jpg|webp))?$/;
 
 function protectedMediaUrl(src: string): URL | null {
   try {

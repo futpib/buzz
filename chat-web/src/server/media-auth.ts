@@ -2,7 +2,8 @@ import { verifyEvent } from "nostr-tools";
 
 import type { NostrEvent } from "@/server/types";
 
-const MEDIA_PATH = /^\/media\/[0-9a-f]{64}(?:\.[a-z0-9]{1,8}|\.thumb\.jpg)?$/;
+const MEDIA_PATH =
+  /^\/media\/[0-9a-f]{64}(?:\.[a-z0-9]{1,8}|\.thumb\.(?:jpg|webp))?$/;
 const MEDIA_AUTH_KIND = 24_242;
 const MEDIA_AUTH_LIFETIME_SECONDS = 600;
 

@@ -93,6 +93,13 @@ test("allows only hash-addressed media on the configured relay origin", () => {
     relayMediaTarget("https://relay.example", target.href).href,
     target.href,
   );
+  for (const ext of ["jpg", "webp"]) {
+    const thumbnail = `https://relay.example/media/${"a".repeat(64)}.thumb.${ext}`;
+    assert.equal(
+      relayMediaTarget("https://relay.example", thumbnail).href,
+      thumbnail,
+    );
+  }
   for (const hostile of [
     `https://evil.example/media/${"a".repeat(64)}.png`,
     "https://relay.example/admin",
