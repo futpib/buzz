@@ -267,7 +267,7 @@ impl Db {
                 predicate,
                 observability::ReaderOperation::SubscriptionHistory,
             )
-            .await
+            .await?
         {
             match get_thread_window_on(&mut tx, &query).await {
                 Ok(window) => {

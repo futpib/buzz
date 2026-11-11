@@ -1,9 +1,14 @@
 import 'package:buzz/shared/widgets/feedback_snackbar.dart';
+
 import 'channel_unread.dart';
 import '../../shared/widgets/collapsible_section_body.dart';
 import '../../shared/me/me_sync.dart';
+import '../../shared/hosted/hosted_relay_auth.dart';
+import '../../shared/hosted/organization_environment.dart';
+import '../../shared/hosted/organization_sign_in.dart';
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show max, min;
 import 'dart:ui';
@@ -24,9 +29,9 @@ import '../../shared/community/community_grid_option.dart';
 import '../../shared/community/community_grid_add.dart';
 import '../../shared/community/paired_community_landing.dart';
 import '../../shared/community/community_membership_provider.dart';
-import '../../shared/widgets/app_list_card_item.dart';
 import '../../shared/widgets/app_list.dart';
 import '../../shared/widgets/app_list_card.dart';
+import '../../shared/widgets/app_list_card_item.dart';
 import '../../shared/widgets/sheet_action_section.dart';
 import '../../shared/relay/relay.dart';
 import '../../shared/theme/theme.dart';
@@ -35,6 +40,9 @@ import '../../shared/widgets/anchored_popover_menu.dart';
 import '../../shared/widgets/bee_refresh_indicator.dart';
 import '../../shared/widgets/buzz_loading_indicator.dart';
 import '../../shared/widgets/buzz_setting_menu.dart';
+import '../../shared/widgets/buzz_titled_sheet_layout.dart';
+import '../../shared/widgets/ios_glass_navigation_action.dart';
+import '../../shared/widgets/ios_glass_navigation_button.dart';
 import '../../shared/widgets/frosted_app_bar.dart';
 import '../../shared/widgets/frosted_scaffold.dart';
 import '../../shared/widgets/modal_presentation.dart';
@@ -47,9 +55,15 @@ import '../../shared/profile/user_cache_provider.dart';
 import '../../onboarding_app_entry.dart';
 import '../pairing/pairing_provider.dart';
 import 'channel.dart';
+import 'ios_create_channel_sheet.dart';
+import 'ios_add_members_sheet.dart';
 import 'channel_actions_sheet.dart';
 import 'channel_detail_page.dart';
 import 'channel_management_provider.dart';
+import 'mentions/mention_candidates.dart';
+import 'mentions/mention_candidates_provider.dart';
+import 'mentions/mention_ranking.dart';
+import 'mentions/stable_mention_rows.dart';
 import 'dm_channel_labels.dart';
 import 'ephemeral_channel_display.dart';
 import 'channel_mutes/channel_mutes_provider.dart';
@@ -102,6 +116,7 @@ class ChannelsPage extends HookConsumerWidget {
     this.onSearch,
     this.messagesFilters,
     this.messagesActionsBuilder,
+    this.messagesActionsWidth = 0,
     this.soloSliver,
     this.showTeam = true,
     this.showTeamHeading = false,
@@ -116,9 +131,12 @@ class ChannelsPage extends HookConsumerWidget {
   });
 
   final WidgetBuilder settingsPageBuilder;
-  final Widget? messagesFilters;
+  final Widget Function(bool isCollapsed)? messagesFilters;
   final List<Widget> Function(VoidCallback openSwitcher, GlobalKey avatarKey)?
   messagesActionsBuilder;
+
+  /// Width of the trailing controls that collapsed filters must leave clear.
+  final double messagesActionsWidth;
   final Widget? soloSliver;
   final bool showTeam;
   final bool showTeamHeading;
@@ -174,6 +192,12 @@ class ChannelsPage extends HookConsumerWidget {
           : filterContentHeight,
       useNativeNavigation: messagesFilters == null,
     );
+    // A sheet's dim barrier can't composite over Home's native soft edge, so
+    // use the Flutter backdrop while another route covers this page.
+    final route = ModalRoute.of(context);
+    final headerNativeSuppressed = useValueNotifier(false);
+    headerNativeSuppressed.value =
+        messagesFilters != null && !(route?.isCurrent ?? true);
     final communityAvatarKey = useMemoized(GlobalKey.new);
     final nativeCommunityAvatarBounds = useRef<Rect?>(null);
     final headerKey = useMemoized(GlobalKey.new);
@@ -480,17 +504,63 @@ class ChannelsPage extends HookConsumerWidget {
     final topSectionGradient = context.appColors.topSectionGradient;
     final usesPinnedGradient = topSectionGradient != null;
     Future<void> openCreateAction(_QuickAction action) async {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        Channel? channel;
+        try {
+          if (action == _QuickAction.createChannel) {
+            final actions = ref.read(channelActionsProvider);
+            channel = await IosCreateChannelSheet.present(
+              context: context,
+              onCreate:
+                  ({
+                    required name,
+                    required description,
+                    required visibility,
+                    required ttlSeconds,
+                  }) => actions.createChannel(
+                    name: name,
+                    description: description,
+                    visibility: visibility,
+                    channelType: 'stream',
+                    ttlSeconds: ttlSeconds,
+                  ),
+            );
+          } else {
+            channel = await showGeneralDialog<Channel>(
+              context: context,
+              barrierColor: Colors.transparent,
+              transitionDuration: Duration.zero,
+              pageBuilder: (_, _, _) => _NewDirectMessageSheet(
+                currentPubkey: currentPubkey,
+                nativePresentation: true,
+              ),
+            );
+          }
+          if (channel != null && context.mounted) await openChannel(channel);
+        } on PlatformException catch (error) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showFeedbackSnackBar(
+              SnackBar(
+                content: Text(error.message ?? 'Couldn’t open the form'),
+              ),
+              kind: ToastKind.error,
+            );
+          }
+        }
+        return;
+      }
       final channel = await showBuzzModalBottomSheet<Channel>(
         context: context,
-        title: action == _QuickAction.createChannel
-            ? 'Create a new channel'
-            : 'New message',
+        showCloseButton: false,
         constraints: _quickActionSheetConstraints(context),
         isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => action == _QuickAction.createChannel
-            ? const _CreateChannelSheet()
-            : _NewDirectMessageSheet(currentPubkey: currentPubkey),
+        useSafeArea: true,
+        builder: (_) => SizedBox(
+          height: double.infinity,
+          child: action == _QuickAction.createChannel
+              ? const _CreateChannelSheet()
+              : _NewDirectMessageSheet(currentPubkey: currentPubkey),
+        ),
       );
       if (channel != null && context.mounted) await openChannel(channel);
     }
@@ -543,6 +613,7 @@ class ChannelsPage extends HookConsumerWidget {
         onNativeReadyChanged: (ready) => nativeHeaderReady.value = ready,
         nativeTitle: '',
         useNativeNavigation: messagesFilters == null,
+        nativeViewSuppressed: headerNativeSuppressed,
         nativeLeading: messagesFilters != null
             ? null
             : IosNavigationAction(
@@ -677,9 +748,23 @@ class ChannelsPage extends HookConsumerWidget {
             ? const SizedBox.expand()
             : Padding(
                 padding: EdgeInsets.only(
-                  right: 60 * headerCollapse.value / filterContentHeight,
+                  // As soon as the rows overlap, keep the entire action
+                  // cluster clear. Interpolating this inset blocks the bell
+                  // during partial collapse even when the final layout fits.
+                  right: headerCollapse.value > 0
+                      ? messagesActionsWidth + _kTopSectionInset
+                      : 0,
                 ),
-                child: messagesFilters,
+                child: ClipRect(
+                  // Native glass paints its shadows outside the viewport, but
+                  // scrolled filters must not paint over the header actions.
+                  clipBehavior: headerCollapse.value > 0
+                      ? Clip.hardEdge
+                      : Clip.none,
+                  child: messagesFilters!(
+                    headerCollapse.value >= filterContentHeight,
+                  ),
+                ),
               ),
       ),
       body: _ChannelsBody(
@@ -791,6 +876,6 @@ class _CommunitySurfaceRoute extends PageRouteBuilder<void> {
 BoxConstraints _quickActionSheetConstraints(BuildContext context) {
   final mediaQuery = MediaQuery.of(context);
   return BoxConstraints(
-    maxHeight: mediaQuery.size.height - mediaQuery.viewPadding.top - Grid.sm,
+    maxHeight: mediaQuery.size.height - mediaQuery.viewPadding.top,
   );
 }

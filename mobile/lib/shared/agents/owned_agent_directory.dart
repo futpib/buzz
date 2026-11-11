@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:nostr/nostr.dart' as nostr;
+
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 
+import '../crypto/event_signing.dart';
 import '../crypto/nip_oa.dart';
 import '../mentions/agent_identity_provider.dart';
 import '../relay/relay.dart';
@@ -14,8 +15,12 @@ class OwnedAgentDirectoryEntry extends AgentDirectoryEntry {
     super.displayName,
     super.avatarUrl,
     this.model,
+    this.runtime,
   });
   final String? model;
+
+  /// Runtime from the verified owner-signed registration in this community.
+  final String? runtime;
 }
 
 /// The owner's agents in the active community, as desktop's Agents tab lists
@@ -42,6 +47,10 @@ final ownedAgentDirectoryProvider =
       );
     });
 
+/// Registration pages read before failing, as `loadMeAgentInventory` bounds
+/// the same inventory.
+const ownedAgentDirectoryPageBudget = 50;
+
 /// Uses the active community's authenticated query boundary and paginates it.
 Future<List<OwnedAgentDirectoryEntry>> loadOwnedAgentDirectory(
   String owner,
@@ -50,6 +59,9 @@ Future<List<OwnedAgentDirectoryEntry>> loadOwnedAgentDirectory(
   final registrations = <String, NostrEvent>{};
   final seen = <String>{};
   for (var page = 1; ; page++) {
+    if (page > ownedAgentDirectoryPageBudget) {
+      throw StateError('Agent inventory exceeds the read budget.');
+    }
     final events = await query(
       NostrFilter(
         kinds: const [30177],
@@ -97,9 +109,13 @@ Future<List<OwnedAgentDirectoryEntry>> loadOwnedAgentDirectory(
       if (verifiedProfileOaOwnerPubkey(event) == owner) {
         final profile = AgentDirectoryEntry.fromEvent(event);
         String? model;
+        String? runtime;
         try {
           final registration = registrations[event.pubkey]!;
-          nostr.Event.fromJson(jsonEncode(registration.toJson()));
+          // Native libsecp256k1 verification; the pure-Dart codec took
+          // several milliseconds per registration on the UI isolate.
+          verifiedNostrEventFromJson(jsonEncode(registration.toJson()));
+          runtime = _tagValue(registration, 'runtime');
           final data = jsonDecode(registration.content);
           if (data is Map && data['model'] is String) {
             final value = (data['model'] as String).trim();
@@ -114,6 +130,7 @@ Future<List<OwnedAgentDirectoryEntry>> loadOwnedAgentDirectory(
             displayName: profile.displayName,
             avatarUrl: profile.avatarUrl,
             model: model,
+            runtime: runtime,
           ),
         );
       }

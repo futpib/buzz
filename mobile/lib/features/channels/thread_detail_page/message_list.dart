@@ -1,6 +1,7 @@
 part of '../thread_detail_page.dart';
 
 class _ThreadMessageList extends HookWidget {
+  final DateHeaderScrollActivity dateScrollActivity;
   final double headHeight;
   final ValueChanged<double> onHeadHeightChanged;
   final LaidOutViewport viewport;
@@ -37,6 +38,7 @@ class _ThreadMessageList extends HookWidget {
   final Map<String, List<TimelineMessage>> childrenByParent;
 
   const _ThreadMessageList({
+    required this.dateScrollActivity,
     required this.headHeight,
     required this.onHeadHeightChanged,
     required this.viewport,
@@ -108,6 +110,7 @@ class _ThreadMessageList extends HookWidget {
             label: formatDayHeading(head.createdAt),
             dayTimestamp: head.createdAt,
             stickyDayTimestamp: stickyDayTimestamp,
+            scrollVisible: dateScrollActivity,
           ),
           _ThreadMessage(
             message: head,
@@ -209,7 +212,7 @@ class _ThreadMessageList extends HookWidget {
       }
     });
 
-    return LaidOutViewportReporter(
+    final content = LaidOutViewportReporter(
       viewport: viewport,
       child: KeyboardDismissOnDrag(
         onUserScrollStart: onUserScrollStart,
@@ -336,6 +339,7 @@ class _ThreadMessageList extends HookWidget {
                                       label: formatDayHeading(reply.createdAt),
                                       dayTimestamp: reply.createdAt,
                                       stickyDayTimestamp: stickyDayTimestamp,
+                                      scrollVisible: dateScrollActivity,
                                     ),
                                   _ThreadMessage(
                                     message: reply,
@@ -440,6 +444,10 @@ class _ThreadMessageList extends HookWidget {
           ),
         ),
       ),
+    );
+    return NotificationListener<ScrollNotification>(
+      onNotification: dateScrollActivity.onNotification,
+      child: content,
     );
   }
 }

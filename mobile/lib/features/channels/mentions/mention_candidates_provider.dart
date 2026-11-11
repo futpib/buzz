@@ -2,6 +2,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 
 import '../../../shared/agents/owned_agent_directory.dart';
 import '../../../shared/crypto/nip_oa.dart';
+import '../../../shared/identity_archives/identity_archives.dart';
 import '../../../shared/identity_names/identity_names.dart';
 import '../../../shared/identity_names/identity_names_provider.dart';
 import '../../../shared/mentions/agent_identity_provider.dart';
@@ -22,7 +23,7 @@ import '../../profile/presence_cache_provider.dart';
 /// Typing pause before a mention query hits the relay search endpoint.
 const mentionSearchDebounce = Duration(milliseconds: 200);
 
-/// Global user search for mention autocomplete — kind:0 prefix search via
+/// Global user search for mention autocomplete — profile name search via
 /// the relay HTTP bridge. Mirrors desktop's `useInfiniteUserSearchQuery`
 /// feeding `useMentions` (source 4: people and agents outside the channel).
 ///
@@ -47,21 +48,20 @@ final mentionUserSearchProvider = FutureProvider.autoDispose
       final session = ref.read(relaySessionProvider.notifier);
       final events = await session.searchProfiles(trimmed);
 
-      // Keep only the latest kind:0 event per pubkey (the bridge does not
-      // honor the `kinds` filter under search, and may return several
-      // profile revisions — mirrors desktop's `list_user_search_results`).
-      final latestByPubkey = <String, NostrEvent>{};
-      for (final event in events) {
-        if (event.kind != 0) continue;
-        final pk = event.pubkey.toLowerCase();
-        final current = latestByPubkey[pk];
-        if (current == null || event.createdAt > current.createdAt) {
-          latestByPubkey[pk] = event;
-        }
-      }
-
+      // Each person once, by their newest kind:0; someone with none, by
+      // their verified head.
+      final found = await ref
+          .read(verifiedProfilesProvider.notifier)
+          .searched(events);
       final people = [
-        for (final event in latestByPubkey.values) _profileFromEvent(event),
+        for (final person in found)
+          if (person.profile case final profile?)
+            _profileFromEvent(profile)
+          else
+            UserProfile(
+              pubkey: person.pubkey,
+              displayName: person.verified?.displayName,
+            ),
       ];
       // A search that outlived its query or community is not kept.
       if (!disposed) ref.read(mentionSearchCacheProvider).put(trimmed, people);
@@ -180,97 +180,264 @@ final mentionCandidatesProvider = Provider.family
         sessionStatus: sessionStatus,
         cachedMembers: cachedMembers,
       );
-      final relayAgents =
-          ref.watch(agentDirectoryProvider).asData?.value ??
-          const <AgentDirectoryEntry>[];
-      final owners = ref.watch(agentOwnersProvider).asData?.value ?? const {};
-      // Null while loading or failed: nothing is known to be unlisted.
-      final ownedAgents = ref.watch(ownedAgentDirectoryProvider).asData?.value;
-      final channels = channelsAsync.asData?.value ?? const <Channel>[];
-      final userCache = ref.watch(userCacheProvider);
-      final currentPubkey = ref.watch(currentPubkeyProvider);
-      final channel = ref.watch(channelByIdProvider(args.channelId));
       // Archived channels take no mentions.
+      final channel = ref.watch(channelByIdProvider(args.channelId));
       if (channel?.isArchived == true) return const [];
-      final directory = channel?.mentionsOutsidePeople ?? false;
-      final searches = ref.watch(mentionSearchCacheProvider);
-
-      final sharedChannelIds = {
-        for (final channel in channels)
-          if (channel.isMember && !channel.isArchived) channel.id,
-      };
-
-      // The directory search matches self-declared names only. A person
-      // outside the channel whose cached verified name matches joins the
-      // results, so the name headers show finds them, not only an impostor
-      // who copied it into kind 0.
-      final verified = ref.watch(verifiedProfilesProvider);
-      final verifiedMatches = directory
-          ? verifiedMentionMatches(verified, args.query, userCache)
-          : const <UserProfile>[];
-
-      List<MentionCandidate> build(List<UserProfile> searchResults) => [
-        for (final candidate in buildMentionCandidates(
-          members: members,
-          relayAgents: relayAgents,
-          sharedChannelIds: sharedChannelIds,
-          userCache: userCache,
-          ownerByAgentPubkey: owners,
-          searchResults: [...searchResults, ...verifiedMatches],
-          currentPubkey: currentPubkey,
-          ownedAgents: ownedAgents,
-          // Desktop offers the owner's agents where they can be added.
-          offerOwnedAgents:
-              channel != null && (channel.isStream || channel.isForum),
-        ))
-          if (isMentionKey(candidate.pubkey)) candidate,
-      ];
-
-      // Admission does not gate the search: `@Mary J` can name a person
-      // outside the channel, so the search runs and admission is checked
-      // again with the people it finds (portable mention rules, section 2).
-      var candidates = build(
-        directory
-            ? searches.seed(args.query) ?? const <UserProfile>[]
-            : const <UserProfile>[],
-      );
-      if (directory) {
-        final search = ref.watch(mentionUserSearchProvider(args.query));
-        final page = search.asData?.value;
-        if (page != null) candidates = build(page);
-      }
-      // A verified name replaces the self-declared one for matching, ranking
-      // and the inserted text, so typing it finds the verified person.
-      candidates = [
-        for (final candidate in candidates)
-          switch (verified[candidate.pubkey.toLowerCase()]) {
-            final profile? => candidate.withVerifiedName(profile.displayName),
-            null => candidate,
-          },
-      ];
-      if (!matchesMentionQuery(args.query, [
-        for (final candidate in candidates) ...candidate.searchNames,
-      ])) {
-        return const [];
-      }
-
-      final names = mentionPickerNames(
-        ref.watch(identityNameSourcesProvider),
-        candidates,
-      );
-      loadIdentityNameOwners(ref, names);
-      final presence = ref.watch(presentedPresenceProvider);
-      return rankMentionCandidates(
-        [
-          for (final candidate in candidates)
-            candidate.withContextLabel(names.labelFor(candidate.pubkey)),
-        ],
-        args.query,
-        viewer: currentPubkey,
-        history: ref.watch(mentionHistoryProvider)[args.channelId] ?? const {},
-        presence: (key) => presence[key] ?? 'unknown',
+      return _chooserCandidates(
+        ref,
+        members: members,
+        query: args.query,
+        directory: channel?.mentionsOutsidePeople ?? false,
+        // Desktop offers the owner's agents where they can be added.
+        offerOwnedAgents:
+            channel != null && (channel.isStream || channel.isForum),
+        historyKey: args.channelId,
       );
     });
+
+/// [mentionHistoryProvider] key for choices made in the New DM picker.
+const newDmMentionHistoryKey = 'new-dm';
+
+/// [mentionHistoryProvider] key for choices made in an Add members picker.
+const addMembersMentionHistoryKey = 'add-members';
+
+/// One recipient picker search: its [query], the [historyKey] its choices
+/// are remembered under, whether agents that do not answer the viewer
+/// are offered too ([unsharedAgents]), as a channel can hold them, and the
+/// channel whose members the picker hides ([channelId]), if any.
+typedef RecipientSearch = ({
+  String query,
+  String historyKey,
+  bool unsharedAgents,
+  String? channelId,
+});
+
+/// Ranked recipients for a picker (New DM, Add members), chosen exactly like
+/// mention autocomplete in a stream: no channel members yet, the viewer's
+/// own agents offered unprompted, agents shared with the viewer, and people
+/// from the community directory search, with the same debounce and search
+/// cache. Before a name is typed, where `@` lists the channel's members, a
+/// picker lists its agents and then the people the viewer shares a channel
+/// or DM with, so known people never push an agent off the list.
+final recipientCandidatesProvider = Provider.family
+    .autoDispose<List<MentionCandidate>, RecipientSearch>((ref, search) {
+      final currentPubkey = ref.watch(currentPubkeyProvider)?.toLowerCase();
+      final empty = search.query.trim().isEmpty;
+      final candidates = [
+        for (final candidate in _chooserCandidates(
+          ref,
+          members: const [],
+          query: search.query,
+          directory: true,
+          offerOwnedAgents: true,
+          offerUnsharedAgents: search.unsharedAgents,
+          historyKey: search.historyKey,
+          knownPeople: empty
+              ? _knownPeople(ref, excludedChannelId: search.channelId)
+              : const [],
+        ))
+          if (candidate.pubkey != currentPubkey) candidate,
+      ];
+      if (!empty) return candidates;
+      return [
+        for (final candidate in candidates)
+          if (candidate.isAgent) candidate,
+        for (final candidate in candidates)
+          if (!candidate.isAgent) candidate,
+      ];
+    });
+
+/// Unnamed known people whose profiles a picker opening already requested,
+/// so a person with no profile is asked for once, not on every rebuild.
+final _requestedKnownPeopleProvider = Provider.autoDispose<Set<String>>(
+  (ref) => <String>{},
+);
+
+/// Whether a recipient picker's directory search for [query] still runs.
+final recipientSearchPendingProvider = Provider.family
+    .autoDispose<bool, String>(
+      (ref, query) =>
+          query.trim().isNotEmpty &&
+          ref.watch(mentionUserSearchProvider(query)).isLoading,
+    );
+
+/// Whether a recipient picker's directory search for [query] failed.
+final recipientSearchFailedProvider = Provider.family.autoDispose<bool, String>(
+  (ref, query) {
+    final search = ref.watch(mentionUserSearchProvider(query));
+    return search.hasError && !search.isLoading;
+  },
+);
+
+/// Most roster entries one known-people scan reads.
+const _knownPeopleScanLimit = 2000;
+
+/// Named people in the viewer's open channels and DMs, as directory search
+/// results, from the member lists the channel list already loaded. DM
+/// partners come first, and members of [excludedChannelId] are skipped. At
+/// most [mentionSuggestionLimit] people are gathered, a full picker list;
+/// profiles are loaded for the unnamed ones among them.
+List<UserProfile> _knownPeople(Ref ref, {String? excludedChannelId}) {
+  final listed = ref.watch(channelsProvider).asData?.value ?? const [];
+  final channels = [
+    for (final channel in listed)
+      if (channel.isDm) channel,
+    for (final channel in listed)
+      if (!channel.isDm) channel,
+  ];
+  final notifier = ref.read(channelsProvider.notifier);
+  final userCache = ref.watch(userCacheProvider);
+  final verified = ref.watch(verifiedProfilesProvider);
+  final viewer = ref.watch(currentPubkeyProvider)?.toLowerCase();
+  final seen = <String>{
+    ?viewer,
+    if (excludedChannelId != null)
+      for (final member in notifier.cachedMembersForChannel(excludedChannelId))
+        member.pubkey.toLowerCase(),
+  };
+  final people = <UserProfile>[];
+  final unnamed = <String>[];
+  // Roster entries read, bounded even when most are already excluded.
+  var visited = 0;
+  gather:
+  for (final channel in channels) {
+    if (!channel.isMember || channel.isArchived) continue;
+    if (channel.id == excludedChannelId) continue;
+    final pubkeys = channel.participantPubkeys.followedBy(
+      notifier.cachedMembersForChannel(channel.id).map((m) => m.pubkey),
+    );
+    for (final pubkey in pubkeys) {
+      if (people.length + unnamed.length >= mentionSuggestionLimit ||
+          ++visited > _knownPeopleScanLimit) {
+        break gather;
+      }
+      final key = pubkey.toLowerCase();
+      if (!seen.add(key)) continue;
+      final profile = userCache[key];
+      if (profile?.displayName?.trim().isNotEmpty == true) {
+        people.add(profile!);
+      } else if (verified[key] case final name?) {
+        people.add(UserProfile(pubkey: key, displayName: name.displayName));
+      } else {
+        unnamed.add(key);
+      }
+    }
+  }
+  final requested = ref.watch(_requestedKnownPeopleProvider);
+  final load = [
+    for (final pubkey in unnamed)
+      if (requested.add(pubkey)) pubkey,
+  ];
+  if (load.isNotEmpty) {
+    Future.microtask(() {
+      if (ref.mounted) ref.read(userCacheProvider.notifier).preload(load);
+    });
+  }
+  return people;
+}
+
+List<MentionCandidate> _chooserCandidates(
+  Ref ref, {
+  required List<ChannelMember> members,
+  required String query,
+  required bool directory,
+  required bool offerOwnedAgents,
+  bool offerUnsharedAgents = false,
+  required String historyKey,
+  List<UserProfile> knownPeople = const [],
+}) {
+  final channels =
+      ref.watch(channelsProvider).asData?.value ?? const <Channel>[];
+  final relayAgents =
+      ref.watch(agentDirectoryProvider).asData?.value ??
+      const <AgentDirectoryEntry>[];
+  final owners = ref.watch(agentOwnersProvider).asData?.value ?? const {};
+  // Null while loading or failed: nothing is known to be unlisted.
+  final ownedAgents = ref.watch(ownedAgentDirectoryProvider).asData?.value;
+  final userCache = ref.watch(userCacheProvider);
+  final currentPubkey = ref.watch(currentPubkeyProvider);
+  final searches = ref.watch(mentionSearchCacheProvider);
+  // Removed before labels are scoped, so an archived namesake never adds a
+  // qualifier to a live name.
+  final archived = ref.watch(hiddenArchivedIdentitiesProvider);
+
+  final sharedChannelIds = {
+    for (final channel in channels)
+      if (channel.isMember && !channel.isArchived) channel.id,
+  };
+
+  // The directory search matches self-declared names only. A person
+  // outside the channel whose cached verified name matches joins the
+  // results, so the name headers show finds them, not only an impostor
+  // who copied it into kind 0.
+  final verified = ref.watch(verifiedProfilesProvider);
+  final verifiedMatches = directory
+      ? verifiedMentionMatches(verified, query, userCache)
+      : const <UserProfile>[];
+
+  List<MentionCandidate> build(List<UserProfile> searchResults) => [
+    for (final candidate in buildMentionCandidates(
+      members: members,
+      relayAgents: relayAgents,
+      sharedChannelIds: sharedChannelIds,
+      userCache: userCache,
+      ownerByAgentPubkey: owners,
+      searchResults: [...searchResults, ...verifiedMatches, ...knownPeople],
+      currentPubkey: currentPubkey,
+      ownedAgents: ownedAgents,
+      offerOwnedAgents: offerOwnedAgents,
+      offerUnsharedAgents: offerUnsharedAgents,
+    ))
+      if (isMentionKey(candidate.pubkey) &&
+          !archived.contains(candidate.pubkey))
+        candidate,
+  ];
+
+  // Admission does not gate the search: `@Mary J` can name a person
+  // outside the channel, so the search runs and admission is checked
+  // again with the people it finds (portable mention rules, section 2).
+  var candidates = build(
+    directory
+        ? searches.seed(query) ?? const <UserProfile>[]
+        : const <UserProfile>[],
+  );
+  if (directory) {
+    final search = ref.watch(mentionUserSearchProvider(query));
+    final page = search.asData?.value;
+    if (page != null) candidates = build(page);
+  }
+  // A verified name replaces the self-declared one for matching, ranking
+  // and the inserted text, so typing it finds the verified person.
+  candidates = [
+    for (final candidate in candidates)
+      switch (verified[candidate.pubkey.toLowerCase()]) {
+        final profile? => candidate.withVerifiedName(profile),
+        null => candidate,
+      },
+  ];
+  if (!matchesMentionQuery(query, [
+    for (final candidate in candidates) ...candidate.searchNames,
+  ])) {
+    return const [];
+  }
+
+  final names = mentionPickerNames(
+    ref.watch(identityNameSourcesProvider),
+    candidates,
+  );
+  loadIdentityNameOwners(ref, names);
+  final presence = ref.watch(presentedPresenceProvider);
+  return rankMentionCandidates(
+    [
+      for (final candidate in candidates)
+        candidate.withContextLabel(names.labelFor(candidate.pubkey)),
+    ],
+    query,
+    viewer: currentPubkey,
+    history: ref.watch(mentionHistoryProvider)[historyKey] ?? const {},
+    presence: (key) => presence[key] ?? 'unknown',
+  );
+}
 
 /// People whose verified name matches a non-empty [query], as directory
 /// search results. Their cached kind 0 profile is kept when known.
@@ -287,7 +454,7 @@ List<UserProfile> verifiedMentionMatches(
           pubkey: key,
           name: value.displayName,
           label: value.displayName,
-          aliases: [value.displayName],
+          aliases: [value.displayName, ...verifiedAliases(value)],
           member: false,
         ),
       ], query).isNotEmpty)
