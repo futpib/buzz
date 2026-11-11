@@ -508,7 +508,7 @@ async function encodeStaticImage(
   }
 }
 
-export async function sanitizeImageAttachment(
+async function sanitizeImageAttachmentStrict(
   file: File,
   signal: AbortSignal,
 ): Promise<File> {
@@ -565,4 +565,18 @@ export async function sanitizeImageAttachment(
     type: mime,
     lastModified: file.lastModified,
   });
+}
+
+/** Strip metadata when possible; preserve the original if conversion is unsafe. */
+export async function sanitizeImageAttachment(
+  file: File,
+  signal: AbortSignal,
+): Promise<File> {
+  checkAbort(signal);
+  try {
+    return await sanitizeImageAttachmentStrict(file, signal);
+  } catch {
+    checkAbort(signal);
+    return file;
+  }
 }

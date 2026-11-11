@@ -217,7 +217,7 @@ test("WebP sanitizer removes metadata, clears presence flags, and canonicalizes 
   assert.ok(text.includes("VP8L"));
 });
 
-test("animated images fail before upload when metadata removal would change appearance", async () => {
+test("animated images preserve originals when metadata removal would change appearance", async () => {
   const signature = new Uint8Array([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
   ]);
@@ -231,8 +231,23 @@ test("animated images fail before upload when metadata removal would change appe
   const file = new File([new Uint8Array(animatedWithProfile)], "animated.png", {
     type: "image/png",
   });
-  await assert.rejects(
-    sanitizeImageAttachment(file, new AbortController().signal),
-    /cannot be removed safely/,
+  assert.equal(
+    await sanitizeImageAttachment(file, new AbortController().signal),
+    file,
   );
+});
+
+test("sanitizer failures preserve bytes while cancellation still stops preparation", async () => {
+  for (const type of ["image/png", "image/jpeg", "image/webp", "image/gif"]) {
+    const file = new File(["unparseable metadata"], "original", { type });
+    assert.equal(
+      await sanitizeImageAttachment(file, new AbortController().signal),
+      file,
+    );
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(sanitizeImageAttachment(file, controller.signal), {
+      name: "AbortError",
+    });
+  }
 });

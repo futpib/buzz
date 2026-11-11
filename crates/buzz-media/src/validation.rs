@@ -138,9 +138,8 @@ fn normalize_generic_ext(ext: &str) -> String {
 /// Every file accepted by this path is served with `Content-Disposition:
 /// attachment`, `X-Content-Type-Options: nosniff`, and a restrictive CSP.
 ///
-/// Canonical JPEG, PNG, GIF, WebP, and MP4 files must still use the corresponding
-/// media pipeline so this generic path cannot bypass metadata removal and
-/// structural validation.
+/// Files that cannot be previewed are preserved as opaque downloads, including
+/// recognized image/video containers. Their MIME must not enable inline serving.
 ///
 /// Returns `(mime, ext)`.
 pub fn validate_file_content(
@@ -161,7 +160,7 @@ pub fn validate_file_content(
         Some(kind) => {
             let mime = kind.mime_type().to_string();
             if serve_inline(&mime) {
-                return Err(MediaError::DisallowedContentType(mime));
+                return Ok(("application/octet-stream".to_string(), "bin".to_string()));
             }
             let ext = normalize_generic_ext(file_mime_to_ext(&mime).unwrap_or(kind.extension()));
             Ok((mime, ext))
@@ -203,6 +202,17 @@ pub struct VideoMeta {
 /// Rejects `video/mp4` — video uploads must use [`process_video_upload`] which
 /// has its own magic-byte check and full MP4 validation pipeline.
 pub fn validate_content(bytes: &[u8], config: &MediaConfig) -> Result<String, MediaError> {
+    let mime = validate_image_preview(bytes, config)?;
+    validate_image_metadata_free(bytes, &mime)?;
+    Ok(mime)
+}
+
+/// Check whether an image can be previewed without requiring metadata removal.
+/// Uploads retain the signed original bytes when client sanitization is unavailable.
+pub(crate) fn validate_image_preview(
+    bytes: &[u8],
+    config: &MediaConfig,
+) -> Result<String, MediaError> {
     // 1. Magic bytes — never trust Content-Type header
     let mime = infer::get(bytes)
         .map(|t| t.mime_type().to_string())
@@ -226,10 +236,7 @@ pub fn validate_content(bytes: &[u8], config: &MediaConfig) -> Result<String, Me
         });
     }
 
-    // 4. Reject metadata-bearing or non-canonical container structures.
-    validate_image_metadata_free(bytes, &mime)?;
-
-    // 5. Image bomb — check pixel dimensions before full decode.
+    // 4. Image bomb — check pixel dimensions before full decode.
     //    Fail closed: imagesize supports JPEG, PNG, GIF, WebP. If dimensions
     //    can't be parsed, reject — don't let unknown-geometry images reach the
     //    full decoder in thumbnail generation.
@@ -1536,14 +1543,14 @@ mod tests {
     }
 
     #[test]
-    fn test_generic_file_path_cannot_bypass_media_validation() {
+    fn test_generic_file_path_serves_unpreviewable_media_as_downloads() {
         let config = test_config();
-        assert!(
-            matches!(validate_file_content(TINY_JPEG, &config), Err(MediaError::DisallowedContentType(m)) if m == "image/jpeg")
-        );
-        assert!(
-            matches!(validate_file_content(MP4_FTYP_MAGIC, &config), Err(MediaError::DisallowedContentType(m)) if m == "video/mp4")
-        );
+        for body in [TINY_JPEG, MP4_FTYP_MAGIC] {
+            let (mime, ext) = validate_file_content(body, &config).unwrap();
+            assert_eq!(mime, "application/octet-stream");
+            assert_eq!(ext, "bin");
+            assert!(!serve_inline(&mime));
+        }
 
         let proprietary_major = b"\x00\x00\x00\x18ftypPRIV\x00\x00\x00\x00isommp42";
         assert!(infer::get(proprietary_major).is_none());

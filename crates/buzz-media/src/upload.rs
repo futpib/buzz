@@ -13,7 +13,7 @@ use crate::thumbnail::{generate_image_metadata_sync, THUMBS};
 use crate::types::BlobDescriptor;
 use crate::upload_record::{record_upload_event, UploadAttribution, UploadEventFacts};
 use crate::validation::{
-    looks_like_mp4_iso_bmff, mime_to_ext, validate_content, validate_file_content,
+    looks_like_mp4_iso_bmff, mime_to_ext, validate_file_content, validate_image_preview,
     validate_video_file,
 };
 
@@ -95,8 +95,14 @@ where
     // sidecar exists but the blob is missing, fall through to re-upload.
     let sidecar_exists = storage.head(&meta_key).await?;
     let blob_exists = storage.head(&key).await?;
-    if sidecar_exists && blob_exists {
-        let meta = storage.get_sidecar(ctx, &sha256).await?;
+    let existing_meta = if sidecar_exists && blob_exists {
+        Some(storage.get_sidecar(ctx, &sha256).await?)
+    } else {
+        None
+    };
+    // A failed preview may have left an image blob beside a download sidecar.
+    // Reuse only the representation the sidecar actually publishes.
+    if let Some(meta) = existing_meta.filter(|meta| meta.ext == ext && meta.mime_type == mime) {
         // A re-upload of known bytes is still a distinct upload *event*: no
         // blob PUT happens, so without this record the uploader would be
         // invisible to the moderation pipeline (and takedown re-uploads
@@ -212,30 +218,37 @@ pub async fn process_upload(
     body: Bytes,
     attribution: Option<UploadAttribution>,
 ) -> Result<BlobDescriptor, MediaError> {
-    process_buffered_upload(
+    let result = process_buffered_upload(
         BufferedUploadInput {
             storage,
             config,
             ctx,
             auth_event,
-            body,
-            attribution,
+            body: body.clone(),
+            attribution: attribution.clone(),
         },
         |bytes, cfg| {
-            let mime = validate_content(bytes, cfg)?;
+            let mime = validate_image_preview(bytes, cfg)?;
             let ext = mime_to_ext(&mime).to_string();
             Ok((mime, ext))
         },
         |input| async move { prepare_image_metadata(storage, config, input).await },
     )
-    .await
+    .await;
+    match result {
+        Err(error) if error.is_preview_error() => {
+            tracing::debug!(%error, "preserving image as a download without a preview");
+            process_file_upload(storage, config, ctx, auth_event, body, attribution).await
+        }
+        result => result,
+    }
 }
 
 /// Process a generic download-only file upload end-to-end.
 ///
 /// This is the catch-all attachment path for every format other than Buzz's
-/// canonical inline images and MP4 video. Canonical preview formats fail closed
-/// instead of entering exact-byte storage without their format-specific policy.
+/// previewable images and MP4 video, including unpreviewable media. Original
+/// bytes are retained and unpreviewable media is served as an opaque download.
 /// The body is fully buffered in RAM (bounded by `config.max_file_bytes` at the
 /// transport layer), validated against the size cap, stored, and
 /// recorded in a minimal sidecar. No thumbnail, dimensions, or duration.
@@ -396,10 +409,6 @@ pub async fn process_video_upload(
     // --- 2. ISO-BMFF/MP4 structural check ---
     // Do not depend on `infer`'s finite major-brand list: valid MP4 producers
     // may use a proprietary major brand while declaring `isom` compatibility.
-    if !looks_like_mp4_iso_bmff(&first_bytes) {
-        return Err(MediaError::UnsupportedContainer);
-    }
-    let mime = "video/mp4".to_string();
 
     // --- 3. Verify Blossom auth: x tag must match computed SHA-256 ---
     let auth = auth_event.clone();
@@ -418,12 +427,27 @@ pub async fn process_video_upload(
     // --- 4. Full MP4 validation on the temp file ---
     let tmp_path_clone = tmp_path.clone();
     let cfg = config.clone();
-    let video_meta =
-        tokio::task::spawn_blocking(move || validate_video_file(&tmp_path_clone, &cfg))
-            .await
-            .map_err(|_| MediaError::Internal)??;
-
-    let ext = "mp4";
+    let video_meta = tokio::task::spawn_blocking(move || {
+        if !looks_like_mp4_iso_bmff(&first_bytes) {
+            return Err(MediaError::UnsupportedContainer);
+        }
+        validate_video_file(&tmp_path_clone, &cfg)
+    })
+    .await
+    .unwrap_or(Err(MediaError::InvalidVideo));
+    let video_meta = match video_meta {
+        Ok(meta) => Some(meta),
+        Err(error) if error.is_preview_error() => {
+            tracing::debug!(%error, "preserving video as a download without a preview");
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    let (mime, ext) = if video_meta.is_some() {
+        ("video/mp4".to_string(), "mp4")
+    } else {
+        ("application/octet-stream".to_string(), "bin")
+    };
     let key = format!("{sha256_hex}.{ext}");
     let meta_key = MediaStorage::ctx_sidecar_key(ctx, &sha256_hex);
 
@@ -469,14 +493,17 @@ pub async fn process_video_upload(
 
     // --- 7. Build metadata (no thumbnail for video — desktop handles that) ---
     let meta = BlobMeta {
-        dim: format!("{}x{}", video_meta.width, video_meta.height),
+        dim: video_meta
+            .as_ref()
+            .map(|meta| format!("{}x{}", meta.width, meta.height))
+            .unwrap_or_default(),
         blurhash: String::new(),
         thumb_url: String::new(),
         ext: ext.to_string(),
         mime_type: mime.clone(),
         size: file_size,
         uploaded_at,
-        duration_secs: Some(video_meta.duration_secs),
+        duration_secs: video_meta.map(|meta| meta.duration_secs),
     };
 
     // Record before publishing the sidecar serve gate. See the buffered path.
@@ -550,7 +577,7 @@ pub async fn store_image_thumbnails(
         generate_image_metadata_sync(&cfg_ref, &sha256_ref, &body, &mime_ref, &ext_ref)
     })
     .await
-    .map_err(|_| MediaError::Internal)??;
+    .map_err(|_| MediaError::InvalidImage)??;
 
     for (thumb, bytes) in THUMBS.into_iter().zip(thumbs.into_iter().flatten()) {
         storage.put(&thumb.key(sha256), &bytes, thumb.mime).await?;
@@ -865,6 +892,76 @@ mod minio_tests {
         0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, // IEND type
         0xae, 0x42, 0x60, 0x82, // IEND CRC
     ];
+
+    #[tokio::test]
+    #[ignore = "requires MinIO"]
+    async fn metadata_and_unpreviewable_uploads_preserve_signed_originals() {
+        let config = minio_config();
+        let storage = MediaStorage::new(&config).unwrap();
+        let ctx = TenantContext::resolved(CommunityId::from_uuid(Uuid::new_v4()), "relay.example");
+        let keys = Keys::generate();
+        let mut metadata_png = MINIMAL_PNG.to_vec();
+        metadata_png.extend_from_slice(b"noncanonical trailing metadata");
+        let mut oversized_png = MINIMAL_PNG.to_vec();
+        oversized_png[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        let broken_gif = b"GIF89a\x01\x00\x01\x00broken metadata".to_vec();
+        for (body, preview) in [
+            (metadata_png, true),
+            (oversized_png, false),
+            (broken_gif, false),
+        ] {
+            let sha = hex::encode(Sha256::digest(&body));
+            let auth = expired_upload_auth(&keys, &sha, "relay.example");
+            for _ in 0..2 {
+                let result = process_upload(
+                    &storage,
+                    &config,
+                    &ctx,
+                    &auth,
+                    Bytes::from(body.clone()),
+                    None,
+                )
+                .await
+                .unwrap();
+                assert_eq!(result.sha256, sha);
+                assert_eq!(result.size, body.len() as u64);
+                assert_eq!(crate::validation::serve_inline(&result.mime_type), preview);
+                let meta = storage.get_sidecar(&ctx, &sha).await.unwrap();
+                assert_eq!(meta.mime_type, result.mime_type);
+                assert_eq!(meta.dim.is_empty(), !preview);
+                assert_eq!(
+                    storage.get(&format!("{sha}.{}", meta.ext)).await.unwrap(),
+                    body
+                );
+            }
+            let bad_auth = expired_upload_auth(&keys, &"a".repeat(64), "relay.example");
+            assert!(matches!(
+                process_upload(&storage, &config, &ctx, &bad_auth, Bytes::from(body), None).await,
+                Err(MediaError::HashMismatch)
+            ));
+        }
+
+        let mut video = crate::validation::minimal_valid_mp4();
+        video.extend_from_slice(&12u32.to_be_bytes());
+        video.extend_from_slice(b"udtapriv");
+        let sha = hex::encode(Sha256::digest(&video));
+        let auth = expired_upload_auth(&keys, &sha, "relay.example");
+        let stream = futures_util::stream::iter([Ok::<_, axum::Error>(Bytes::from(video.clone()))]);
+        let result = process_video_upload(
+            &storage,
+            &config,
+            &ctx,
+            &auth,
+            stream,
+            Some(video.len() as u64),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.sha256, sha);
+        assert_eq!(result.mime_type, "application/octet-stream");
+        assert_eq!(storage.get(&format!("{sha}.bin")).await.unwrap(), video);
+    }
 
     fn minio_config() -> MediaConfig {
         MediaConfig {

@@ -140,6 +140,26 @@ impl From<serde_json::Error> for MediaError {
 }
 
 impl MediaError {
+    /// Content/decoder limitations may disable a preview, but never the upload.
+    /// Authentication, storage and transport failures still propagate.
+    pub(crate) fn is_preview_error(&self) -> bool {
+        matches!(
+            self,
+            Self::UnknownContentType
+                | Self::DisallowedContentType(_)
+                | Self::FileTooLarge { .. }
+                | Self::ImageTooLarge
+                | Self::InvalidImage
+                | Self::MetadataForbidden
+                | Self::WrongCodec
+                | Self::DurationTooLong
+                | Self::ResolutionTooHigh
+                | Self::MoovNotAtFront
+                | Self::UnsupportedContainer
+                | Self::InvalidVideo
+        )
+    }
+
     /// Classify this error as a Blossom denial kind for response-shape selection.
     ///
     /// Returns `Some(BlossomDenialKind::MissingEvidence)` when the

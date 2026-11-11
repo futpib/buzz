@@ -2,7 +2,7 @@
 
 use std::io::Cursor;
 
-use image::ImageFormat;
+use image::{ImageDecoder, ImageFormat};
 
 use crate::config::MediaConfig;
 use crate::error::MediaError;
@@ -67,7 +67,18 @@ pub fn generate_image_metadata_sync(
         return Ok((BlobMeta::default(), None));
     }
 
-    let img = image::load_from_memory(bytes)?;
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| MediaError::InvalidImage)?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(100_000_000);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation);
     let (w, h) = (img.width(), img.height());
 
     // Thumbnail: 320px max dimension, preserve aspect ratio

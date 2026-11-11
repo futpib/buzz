@@ -524,7 +524,7 @@ class MediaUploadService {
       try {
         bytes = sanitizeAnimatedImageForUpload(bytes, mimeType);
       } on FormatException {
-        throw Exception('failed to sanitize image for upload');
+        // Preserve the original when metadata cannot be removed safely.
       }
     }
     return _uploadPreparedBytes(
@@ -711,25 +711,22 @@ class MediaUploadService {
     Uint8List bytes,
     String mimeType,
   ) async {
-    if (mimeType == 'image/gif' ||
-        (mimeType == 'image/png' && _isAnimatedPng(bytes)) ||
-        (mimeType == 'image/webp' && _isAnimatedWebp(bytes))) {
-      try {
+    try {
+      if (mimeType == 'image/gif' ||
+          (mimeType == 'image/png' && _isAnimatedPng(bytes)) ||
+          (mimeType == 'image/webp' && _isAnimatedWebp(bytes))) {
         return sanitizeAnimatedImageForUpload(bytes, mimeType);
-      } on FormatException {
-        throw Exception('failed to sanitize image for upload');
       }
+      if (!_shouldSanitizePickedImage(mimeType)) return bytes;
+      final sanitizedBytes = await _sanitizeImageBytes(bytes, mimeType);
+      if (sanitizedBytes.isNotEmpty &&
+          _tryDetectImageMimeType(sanitizedBytes) != null) {
+        return sanitizedBytes;
+      }
+    } catch (_) {
+      // Metadata stripping is best-effort; retain the selected file on failure.
     }
-
-    if (!_shouldSanitizePickedImage(mimeType)) {
-      return bytes;
-    }
-
-    final sanitizedBytes = await _sanitizeImageBytes(bytes, mimeType);
-    if (sanitizedBytes.isEmpty) {
-      throw Exception('failed to sanitize image for upload');
-    }
-    return sanitizedBytes;
+    return bytes;
   }
 }
 

@@ -550,7 +550,7 @@ async fn upload_blob_result(
                 // and generic-file caps), then decide image-vs-generic by sniffed MIME.
                 // Images go through the thumbnailing pipeline; non-media attachments
                 // (docs, archives, text, data) take the generic file path and are
-                // served as downloads. Recognized audio/video cannot fall through it.
+                // served as downloads, including media that cannot be previewed.
                 let max = state
                     .config
                     .media
@@ -576,11 +576,6 @@ async fn upload_blob_result(
                         attribution,
                     )
                     .await?
-                } else if auth.route_mode == UploadRouteMode::LegacyMedia {
-                    let mime = infer::get(&bytes)
-                        .map(|kind| kind.mime_type().to_string())
-                        .unwrap_or_else(|| "application/octet-stream".to_string());
-                    return Err(MediaError::DisallowedContentType(mime));
                 } else {
                     buzz_media::process_file_upload(
                         &state.media_storage,

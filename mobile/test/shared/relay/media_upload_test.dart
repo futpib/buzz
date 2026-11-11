@@ -988,6 +988,61 @@ void main() {
       expect(capturedRequest!.bodyBytes, _pngBytes);
     });
 
+    test(
+      'preserves the original PNG when the platform sanitizer fails',
+      () async {
+        final keychain = nostr.Keys.generate();
+        final nsec = keychain.nsec;
+        final previousPlatform = debugDefaultTargetPlatformOverride;
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() {
+          debugDefaultTargetPlatformOverride = previousPlatform;
+        });
+
+        Uint8List? sanitizedInput;
+        String? sanitizedMimeType;
+        http.Request? capturedRequest;
+        final client = http_testing.MockClient((request) async {
+          capturedRequest = request;
+          return http.Response(
+            jsonEncode({
+              'url': 'https://relay.example/media/test.png',
+              'sha256':
+                  '9999999999999999999999999999999999999999999999999999999999999999',
+              'size': _pngBytes.length,
+              'type': 'image/png',
+              'uploaded': 1,
+            }),
+            200,
+          );
+        });
+
+        final service = MediaUploadService(
+          baseUrl: 'https://relay.example',
+          nsec: nsec,
+          httpClient: client,
+          pickGalleryVideo: () async => null,
+          pickGalleryImage: () async =>
+              XFile.fromData(_pngBytes, name: 'photo.png'),
+          sanitizeImageBytes: (bytes, mimeType) async {
+            sanitizedInput = bytes;
+            sanitizedMimeType = mimeType;
+            throw const FormatException('noncanonical metadata');
+          },
+        );
+
+        final descriptor = await service.pickAndUploadImage();
+
+        expect(descriptor, isNotNull);
+        expect(descriptor!.type, 'image/png');
+        expect(sanitizedInput, _pngBytes);
+        expect(sanitizedMimeType, 'image/png');
+        expect(capturedRequest, isNotNull);
+        expect(capturedRequest!.headers['Content-Type'], 'image/png');
+        expect(capturedRequest!.bodyBytes, _pngBytes);
+      },
+    );
+
     test('sanitizes and uploads GIF gallery files', () async {
       final keychain = nostr.Keys.generate();
       final nsec = keychain.nsec;

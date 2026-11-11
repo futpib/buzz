@@ -84,13 +84,9 @@ export async function uploadAttachment(
     );
   }
   onPhase("preparing", 0);
-  const preparedFile = await sanitizeImageAttachment(file, signal);
+  const sanitizedFile = await sanitizeImageAttachment(file, signal);
+  const preparedFile = sanitizedFile.size <= limit ? sanitizedFile : file;
   onPhase("preparing", 0.25);
-  if (preparedFile.size > limit) {
-    throw new Error(
-      `Prepared file is larger than ${Math.floor(limit / (1024 * 1024))} MB`,
-    );
-  }
   const hash = await hashAttachment(preparedFile, signal, (progress) =>
     onPhase("preparing", 0.25 + progress * 0.75),
   );
