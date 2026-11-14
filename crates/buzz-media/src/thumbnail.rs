@@ -67,6 +67,7 @@ pub fn generate_image_metadata_sync(
         return Ok((BlobMeta::default(), None));
     }
 
+    crate::validation::check_image_pixels(bytes)?;
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| MediaError::InvalidImage)?;

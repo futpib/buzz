@@ -943,9 +943,13 @@ impl AcpClient {
 
     /// Emit a semantic event to the local observer feed, if enabled.
     pub fn observe(&self, kind: impl Into<String>, payload: serde_json::Value) {
+        self.observe_with(kind, || payload);
+    }
+
+    fn observe_with(&self, kind: impl Into<String>, payload: impl FnOnce() -> serde_json::Value) {
         let (observer, agent_index) = self.shared.observer_parts();
         if let Some(observer) = observer {
-            observer.emit(kind, agent_index, &self.observer_context, payload);
+            observer.emit(kind, agent_index, &self.observer_context, payload());
         }
     }
 
@@ -3721,6 +3725,7 @@ mod tests {
         let mut client =
             spawn_script(r#"while IFS= read -r line; do printf '%s\n' "$line"; done"#).await;
         let mut stdin = client.shared.stdin.lock().await.take().expect("test stdin");
+        client.observe_with("acp_read", || panic!("disabled observer copied payload"));
         let observer = ObserverHandle::in_process();
         let mut events = observer.subscribe();
         client.set_observer(Some(observer), 0);
@@ -3763,6 +3768,10 @@ mod tests {
                     );
                     if let Ok(event) = events.try_recv() {
                         assert_eq!(event.kind, "acp_read");
+                        assert_eq!(
+                            event.payload,
+                            serde_json::from_str::<serde_json::Value>(&frame).unwrap()
+                        );
                         break;
                     }
                     assert!(
