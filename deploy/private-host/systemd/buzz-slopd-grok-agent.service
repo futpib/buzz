@@ -1,9 +1,8 @@
 [Unit]
 Description=Always-on Buzz ACP bridge to the isolated slopd Grok account
 Documentation=https://github.com/block/buzz
-Wants=network-online.target
+Wants=network-online.target slopd-buzz-agent.service
 After=network-online.target slopd-buzz-agent.service
-Requires=slopd-buzz-agent.service
 StartLimitIntervalSec=0
 
 [Service]

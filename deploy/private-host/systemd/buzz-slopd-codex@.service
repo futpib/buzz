@@ -1,8 +1,7 @@
 [Unit]
 Description=Always-on Buzz Codex %i preset
-Wants=network-online.target
+Wants=network-online.target slopd-buzz-agent.service
 After=network-online.target slopd-buzz-agent.service
-Requires=slopd-buzz-agent.service
 StartLimitIntervalSec=0
 
 [Service]
