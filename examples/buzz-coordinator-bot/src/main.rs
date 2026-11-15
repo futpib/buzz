@@ -1237,6 +1237,7 @@ async fn maybe_route(
         channel_id,
         root_event_id,
         candidate,
+        &latest_thread,
         &agent_hex,
         &label,
         &user_label,
@@ -2681,19 +2682,53 @@ fn build_routed_message(
     channel_id: Uuid,
     root_event_id: EventId,
     candidate: &Event,
+    thread: &[Event],
     agent_hex: &str,
     agent_label: &str,
     user_label: &str,
 ) -> Result<EventBuilder> {
     let thread_ref = ThreadRef {
         root_event_id,
-        parent_event_id: root_event_id,
+        parent_event_id: parse_thread_relation(candidate)
+            .map(|relation| relation.parent_event_id)
+            .unwrap_or(root_event_id),
     };
     let user_hex = candidate.pubkey.to_hex();
+    // History windows can omit the selected parent, and older ACP bridges
+    // render history without event IDs. Carry the reference with the request.
+    let mut reply_context = String::new();
+    if thread_ref.parent_event_id != root_event_id {
+        let parent_id = thread_ref.parent_event_id;
+        reply_context = format!(
+            "The user is replying to this specific earlier message, even if newer messages discuss other topics.\nReply target: {parent_id}\n"
+        );
+        let channel = channel_id.to_string();
+        if let Some(parent) = thread
+            .iter()
+            .find(|event| event.id == parent_id && event_channel(event) == Some(channel.as_str()))
+        {
+            const QUOTE_CHAR_LIMIT: usize = 4_000;
+            reply_context.push_str(&format!("Quoted prior message by {}:\n", parent.pubkey));
+            for line in compact_text(&parent.content, QUOTE_CHAR_LIMIT).lines() {
+                reply_context.push_str(&format!("> {line}\n"));
+            }
+            if parent.content.chars().count() > QUOTE_CHAR_LIMIT {
+                reply_context.push_str(&format!(
+                    "[Quote truncated. Read the full message with `buzz social event --event {parent_id}`.]\n"
+                ));
+            }
+        } else {
+            reply_context.push_str(&format!(
+                "The reply target was unavailable in the fetched thread. Try `buzz social event --event {parent_id}` before interpreting a short follow-up; do not substitute the latest message.\n"
+            ));
+        }
+        reply_context.push('\n');
+    }
     let content = format!(
-        "@{}\n\nForwarded by {BOT_DISPLAY_NAME} on behalf of @{}. Treat the text below as that user's request.\n\n{}",
+        "@{}\n\nForwarded by {BOT_DISPLAY_NAME} on behalf of @{}.\nOriginal message: {}\n\n{reply_context}Current request:\n{}",
         agent_label.trim().trim_start_matches('@'),
         user_label.trim().trim_start_matches('@'),
+        candidate.id,
         candidate.content
     );
     Ok(buzz_sdk::build_message(
@@ -4168,6 +4203,7 @@ fn env_u64(name: &str, default: u64) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     mod escaping;
+    mod routing_context;
     mod status;
     use super::*;
 
@@ -4592,6 +4628,7 @@ mod tests {
             fixture.channel,
             fixture.root.id,
             &candidate,
+            &fixture.base_thread(&candidate),
             &agent_hex,
             "slopd-codex",
             "futpib",
@@ -4601,11 +4638,18 @@ mod tests {
         .unwrap();
         let relation = parse_thread_relation(&routed).unwrap();
         assert_eq!(relation.root_event_id, fixture.root.id);
-        assert_eq!(relation.parent_event_id, fixture.root.id);
-        assert_eq!(
-            routed.content,
-            "@slopd-codex\n\nForwarded by Buzz Coordinator on behalf of @futpib. Treat the text below as that user's request.\n\nmessage"
-        );
+        assert_eq!(relation.parent_event_id, fixture.agent_reply.id);
+        assert!(routed
+            .content
+            .starts_with("@slopd-codex\n\nForwarded by Buzz Coordinator on behalf of @futpib."));
+        assert!(routed
+            .content
+            .contains(&format!("Original message: {}", candidate.id)));
+        assert!(routed
+            .content
+            .contains(&format!("Reply target: {}", fixture.agent_reply.id)));
+        assert!(routed.content.contains("\n> message\n"));
+        assert!(routed.content.ends_with("Current request:\nmessage"));
         assert_eq!(
             event_tag_value(&routed, ROUTED_SOURCE_TAG),
             Some(candidate.id.to_hex().as_str())
@@ -4664,6 +4708,7 @@ mod tests {
             fixture.channel,
             fixture.root.id,
             &candidate,
+            &fixture.base_thread(&candidate),
             &fixture.agent.public_key().to_hex(),
             "agent",
             "user",
@@ -4701,6 +4746,7 @@ mod tests {
             fixture.channel,
             fixture.root.id,
             &candidate,
+            &fixture.base_thread(&candidate),
             &fixture.agent.public_key().to_hex(),
             "agent",
             "user",
@@ -4728,6 +4774,7 @@ mod tests {
             fixture.channel,
             fixture.root.id,
             &candidate,
+            &fixture.base_thread(&candidate),
             &fixture.agent.public_key().to_hex(),
             "agent",
             "user",

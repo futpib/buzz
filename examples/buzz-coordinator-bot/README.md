@@ -93,6 +93,14 @@ For each new kind `9` message authored by the configured owner, the bot:
 10. Otherwise posts a sibling kind `9` reply in the thread with the
    agent's real `p` tag, friendly `@name`, and the owner's message text.
 
+Forwarding preserves the owner's selected reply parent. For a reply to a
+non-root message, the forwarded request includes that message's ID and a quote
+(up to 4,000 characters), separately labeled from the current request. This keeps
+short follow-ups tied to the selected message when newer replies changed topic
+or the agent's history window omitted the parent. Missing or truncated quotes
+include an exact-event retrieval command. Ordinary root replies and new topics
+continue to use the conversation history without pinning its original topic.
+
 The original user event remains unchanged because Nostr events are signed and
 immutable. Once the target agent reacts to the routed mention, the bot removes
 that mention with a channel-scoped NIP-09 deletion. The deletion keeps the
