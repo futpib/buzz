@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 
 import '../../shared/relay/thread_reference.dart';
-import '../../shared/relay/nostr_models.dart' show isBroadcastReplyTags;
 import 'feed_item.dart';
 
 /// Inbox filters, mirroring desktop's `InboxFilter` in
@@ -34,11 +33,10 @@ int categoryPriority(String category) {
   List<List<String>> tags,
 ) => parseThreadReference(tags);
 
-/// Broadcast replies surface at the channel top level — desktop's
-/// `isBroadcastReply`.
-bool isBroadcastReply(List<List<String>> tags) {
-  return isBroadcastReplyTags(tags);
-}
+/// A thread reply also sent to the channel: it has a parent and the
+/// broadcast tag. [isThreadReply] excludes it.
+bool isChannelSentReply(List<List<String>> tags) =>
+    threadReferenceOf(tags).parentId != null && isBroadcastReply(tags);
 
 /// A thread reply that is not broadcast — desktop's `isThreadReply`.
 bool isThreadReply(List<List<String>> tags) {

@@ -19,12 +19,16 @@ class _ThreadMessageList extends HookWidget {
   final VoidCallback onLoadEarlierReplies;
   final List<TypingEntry> inlineTyping;
   final Set<String> knownAgents;
-  final AsyncValue<List<NostrEvent>> relayReplyState;
+  final AsyncValue<Object?> relayReplyState;
+  final bool showingSavedReplies;
+  final Set<String> savedOnlyIds;
+  final bool accessDenied;
   final VoidCallback onRetryReplies;
   final Map<String, DateTime> localSendAnimations;
   final Widget Function(Widget child) trackActiveScrollPosition;
   final bool headIsDeleted;
-  final TimelineMessage head;
+  final String headId;
+  final TimelineMessage? head;
   final ValueNotifier<int?> stickyDayTimestamp;
   final Map<String, String> channelNames;
   final String channelId;
@@ -34,7 +38,7 @@ class _ThreadMessageList extends HookWidget {
   final bool isMember;
   final bool isArchived;
   final FocusNode composerFocusNode;
-  final VoidCallback restoreComposerFocus;
+  final VoidCallback? restoreComposerFocus;
   final Map<String, List<TimelineMessage>> childrenByParent;
 
   const _ThreadMessageList({
@@ -57,10 +61,14 @@ class _ThreadMessageList extends HookWidget {
     required this.inlineTyping,
     required this.knownAgents,
     required this.relayReplyState,
+    required this.showingSavedReplies,
+    required this.savedOnlyIds,
+    required this.accessDenied,
     required this.onRetryReplies,
     required this.localSendAnimations,
     required this.trackActiveScrollPosition,
     required this.headIsDeleted,
+    required this.headId,
     required this.head,
     required this.stickyDayTimestamp,
     required this.channelNames,
@@ -76,6 +84,11 @@ class _ThreadMessageList extends HookWidget {
   });
 
   String get _replySummary {
+    if (showingSavedReplies) {
+      return relayReplyState.hasError && !relayReplyState.isLoading
+          ? 'Showing saved replies. Refresh failed.'
+          : 'Showing saved replies.';
+    }
     if (!relayReplyState.hasValue && replies.isEmpty) {
       return relayReplyState.isLoading
           ? 'Loading replies…'
@@ -87,46 +100,67 @@ class _ThreadMessageList extends HookWidget {
     return '$count · ${relayReplyState.isLoading ? 'Retrying…' : 'Couldn’t refresh'}';
   }
 
-  Widget _buildHead(BuildContext context) => _ThreadHeadLayout(
-    onHeightChanged: onHeadHeightChanged,
-    child: _buildHeadContent(context),
-  );
+  Widget _buildHead(BuildContext context, List<TimelineMessage> liveMessages) =>
+      _ThreadHeadLayout(
+        onHeightChanged: onHeadHeightChanged,
+        child: _buildHeadContent(context, liveMessages),
+      );
 
-  Widget _buildHeadContent(BuildContext context) {
-    if (headIsDeleted) {
-      return const Padding(
-        key: ValueKey('thread-message-deleted'),
-        padding: EdgeInsets.only(bottom: Grid.xs),
-        child: Text('This message was deleted'),
+  Widget _buildHeadContent(
+    BuildContext context,
+    List<TimelineMessage> liveMessages,
+  ) {
+    if (accessDenied) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: Grid.xs),
+        child: Semantics(
+          liveRegion: true,
+          child: const Text('This thread is unavailable'),
+        ),
       );
     }
+    final head = this.head;
     return Padding(
-      key: ValueKey('thread-message-group-${head.id}'),
+      key: head == null || headIsDeleted
+          ? null
+          : ValueKey('thread-message-group-${head.id}'),
       padding: const EdgeInsets.only(bottom: Grid.xs),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          DayDivider(
-            label: formatDayHeading(head.createdAt),
-            dayTimestamp: head.createdAt,
-            stickyDayTimestamp: stickyDayTimestamp,
-            scrollVisible: dateScrollActivity,
-          ),
-          _ThreadMessage(
-            message: head,
-            startsDay: true,
-            channelNames: channelNames,
-            channelId: channelId,
-            currentPubkey: currentPubkey,
-            showAuthor: true,
-            isHighlighted: head.id == highlightedMessageId,
-            allMessages: allMessages,
-            isMember: isMember,
-            isArchived: isArchived,
-            isThreadHead: true,
-            composerFocusNode: composerFocusNode,
-            restoreComposerFocus: restoreComposerFocus,
-          ),
+          if (headIsDeleted)
+            const Padding(
+              key: ValueKey('thread-message-deleted'),
+              padding: EdgeInsets.only(bottom: Grid.xs),
+              child: Text('This message was deleted'),
+            )
+          else if (head == null)
+            const Text('This message is unavailable')
+          else ...[
+            DayDivider(
+              label: formatDayHeading(head.createdAt),
+              dayTimestamp: head.createdAt,
+              stickyDayTimestamp: stickyDayTimestamp,
+              scrollVisible: dateScrollActivity,
+            ),
+            _ThreadMessage(
+              message: head,
+              startsDay: true,
+              channelNames: channelNames,
+              channelId: channelId,
+              currentPubkey: currentPubkey,
+              showAuthor: true,
+              isHighlighted: head.id == highlightedMessageId,
+              allMessages: liveMessages.any((message) => message.id == head.id)
+                  ? liveMessages
+                  : null,
+              isMember: isMember,
+              isArchived: isArchived,
+              isThreadHead: true,
+              composerFocusNode: composerFocusNode,
+              restoreComposerFocus: restoreComposerFocus,
+            ),
+          ],
           Padding(
             padding: const EdgeInsets.symmetric(vertical: Grid.xxs),
             child: Row(
@@ -185,6 +219,11 @@ class _ThreadMessageList extends HookWidget {
 
   @override
   Widget build(BuildContext context) {
+    final liveMessages = savedOnlyIds.isEmpty
+        ? allMessages
+        : allMessages
+              .where((message) => !savedOnlyIds.contains(message.id))
+              .toList();
     final headLink = useMemoized(LayerLink.new);
     final loadingHeadLink = useMemoized(LayerLink.new);
     final headScrollPosition = useRef<ScrollPosition?>(null);
@@ -278,10 +317,12 @@ class _ThreadMessageList extends HookWidget {
                             ? replies[chronologicalIndex - 1]
                             : null;
                         final previousMessage = previousReply ?? head;
-                        final showDayDivider = !isSameDay(
-                          previousMessage.createdAt,
-                          reply.createdAt,
-                        );
+                        final showDayDivider =
+                            previousMessage == null ||
+                            !isSameDay(
+                              previousMessage.createdAt,
+                              reply.createdAt,
+                            );
                         final showAuthor =
                             reply.hasAttachments ||
                             previousReply?.hasAttachments == true ||
@@ -305,18 +346,26 @@ class _ThreadMessageList extends HookWidget {
                             nextReply.createdAt - reply.createdAt > 300;
 
                         // Check if this reply itself has children (nested thread).
-                        final nestedChildren = childrenByParent[reply.id];
-                        final nestedSummary = _buildNestedSummary(
-                          reply.id,
-                          nestedChildren ?? const [],
-                          relayThreadSummaries[reply.id],
-                        );
+                        final nestedChildren = savedOnlyIds.contains(reply.id)
+                            ? null
+                            : childrenByParent[reply.id]
+                                  ?.where(
+                                    (child) => !savedOnlyIds.contains(child.id),
+                                  )
+                                  .toList();
+                        final nestedSummary = savedOnlyIds.contains(reply.id)
+                            ? null
+                            : _buildNestedSummary(
+                                reply.id,
+                                nestedChildren ?? const [],
+                                relayThreadSummaries[reply.id],
+                              );
 
                         return trackActiveScrollPosition(
                           LocalMessageSendTransition(
                             messageId: reply.id,
                             channelId: channelId,
-                            threadHeadId: head.id,
+                            threadHeadId: headId,
                             key: ValueKey('thread-message-send-${reply.id}'),
                             animate: isRecentLocalMessageSendAnimation(
                               localSendAnimations,
@@ -357,7 +406,9 @@ class _ThreadMessageList extends HookWidget {
                                     showAvatar: showAvatar,
                                     isHighlighted:
                                         reply.id == highlightedMessageId,
-                                    allMessages: allMessages,
+                                    allMessages: savedOnlyIds.contains(reply.id)
+                                        ? null
+                                        : liveMessages,
                                     isMember: isMember,
                                     isArchived: isArchived,
                                     composerFocusNode: composerFocusNode,
@@ -367,7 +418,7 @@ class _ThreadMessageList extends HookWidget {
                                     _NestedThreadSummaryRow(
                                       summary: nestedSummary,
                                       replyMessage: reply,
-                                      allMessages: allMessages,
+                                      allMessages: liveMessages,
                                       channelId: channelId,
                                       currentPubkey: currentPubkey,
                                       isMember: isMember,
@@ -433,7 +484,7 @@ class _ThreadMessageList extends HookWidget {
                           physics: visible
                               ? const NeverScrollableScrollPhysics()
                               : null,
-                          child: _buildHead(context),
+                          child: _buildHead(context, liveMessages),
                         ),
                       ),
                     ),

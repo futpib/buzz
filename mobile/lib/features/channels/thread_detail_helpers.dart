@@ -211,6 +211,129 @@ class _ThreadTailIntent {
   }
 }
 
+({
+  AsyncValue<ThreadWindowPage> relayReplyState,
+  List<TimelineMessage> allMsgs,
+  TimelineMessage? savedHead,
+  Set<String> savedOnlyIds,
+  bool accessDenied,
+  bool liveDeletionHidesHead,
+  bool hasFetchedReplies,
+  bool canUseMessagesForInitialTarget,
+})
+_watchThreadMessages(
+  WidgetRef ref,
+  ThreadRepliesArgs args,
+  TimelineMessage threadHead,
+  List<TimelineMessage> routeSnapshot,
+  String? currentPubkey, {
+  required bool headFromSavedPage,
+  required String? initialMessageId,
+}) {
+  // Preserve the query's failure/retry state while its future stays pending.
+  final relayReplyState = ref.watch(threadWindowProvider(args));
+  final replyEvents = ref.watch(threadRepliesWithLocalProvider(args)).value;
+  final channelState = ref.watch(channelMessagesProvider(args.channelId));
+  final accessDenied = [
+    relayReplyState.error,
+    channelState.error,
+  ].any((error) => error != null && isRelayChannelAccessDenied(error));
+  final relayRepliesAvailable = relayReplyState.hasValue;
+  final preview = accessDenied || (relayRepliesAvailable && !headFromSavedPage)
+      ? null
+      : ref.watch(savedThreadPreviewProvider(args.savedPage));
+  final projected = accessDenied || relayRepliesAvailable
+      ? null
+      : ref.watch(projectedThreadEventsProvider(args)).value;
+  final previewEvents = preview?.isLoading == false ? preview?.value : null;
+  final saved = previewEvents == null && projected == null
+      ? null
+      : mergeThreadEvents(projected ?? const [], previewEvents ?? const []);
+  final live = channelState.value ?? const <NostrEvent>[];
+  // The relay query carries the aux it observed. Fold in later live changes
+  // before formatting so a deletion can suppress a reply from either source.
+  final savedReplies = relayRepliesAvailable ? null : saved;
+  final events = savedReplies == null && replyEvents == null
+      ? live
+      : mergeThreadEvents([...?savedReplies, ...?replyEvents], live);
+  final observed = accessDenied
+      ? const <TimelineMessage>[]
+      : formatTimeline(events, currentPubkey: currentPubkey);
+  final headDeleted = _isDeletedBy(events, threadHead.id);
+  final hydratedInitialTarget =
+      initialMessageId == null || !relayRepliesAvailable || headFromSavedPage
+      ? null
+      : routeSnapshot
+            .where((message) => message.id == initialMessageId)
+            .firstOrNull;
+  final allMsgs = accessDenied
+      ? const <TimelineMessage>[]
+      : !relayRepliesAvailable
+      ? _provisionalThreadMessages(routeSnapshot, observed, events)
+      : [
+          if (!headFromSavedPage &&
+              !headDeleted &&
+              !observed.any((message) => message.id == threadHead.id))
+            threadHead,
+          if (hydratedInitialTarget != null &&
+              !_isDeletedBy(events, hydratedInitialTarget.id) &&
+              !observed.any(
+                (message) => message.id == hydratedInitialTarget.id,
+              ))
+            hydratedInitialTarget,
+          ...observed,
+        ];
+  final hasSavedTarget =
+      initialMessageId != null &&
+      (saved?.any((event) => event.id == initialMessageId) ?? false) &&
+      allMsgs.any((message) => message.id == initialMessageId);
+  return (
+    relayReplyState: relayReplyState,
+    allMsgs: allMsgs,
+    // Relay history can replace the saved replies before the channel's
+    // separate exact-ID lookup finds a head outside its normal history.
+    savedHead:
+        relayRepliesAvailable &&
+            saved != null &&
+            !allMsgs.any((message) => message.id == threadHead.id)
+        ? formatTimeline(
+            mergeThreadEvents(
+              saved.where(
+                (event) =>
+                    event.id == threadHead.id ||
+                    EventKind.channelAuxEventKinds.contains(event.kind),
+              ),
+              events,
+            ),
+            currentPubkey: currentPubkey,
+          ).where((message) => message.id == threadHead.id).firstOrNull
+        : null,
+    savedOnlyIds: savedReplies == null
+        ? const {}
+        : {
+            for (final event in savedReplies)
+              if (EventKind.channelTimelineContentKinds.contains(event.kind))
+                event.id,
+          }.difference({
+            for (final event in live) event.id,
+            for (final event in replyEvents ?? const <NostrEvent>[]) event.id,
+            for (final message in routeSnapshot)
+              if (!headFromSavedPage || message.id != threadHead.id) message.id,
+          }),
+    accessDenied: accessDenied,
+    liveDeletionHidesHead: headDeleted,
+    hasFetchedReplies: relayRepliesAvailable && replyEvents != null,
+    // After a failed fetch, a target in the saved page can be shown during
+    // retries. Other targets wait for relay history or a settled fallback.
+    canUseMessagesForInitialTarget:
+        !accessDenied &&
+        (relayRepliesAvailable ||
+            (preview?.isLoading != true &&
+                relayReplyState.hasError &&
+                (!relayReplyState.retrying || hasSavedTarget))),
+  );
+}
+
 /// Display evidence while the authoritative thread query has no value (still
 /// loading, or failed on first load): the route snapshot plus live, cached
 /// and optimistic replies. The page keeps the query's loading/error status,
@@ -225,8 +348,103 @@ List<TimelineMessage> _provisionalThreadMessages(
       if (!_isDeletedBy(liveChannelEvents, message.id)) message.id: message,
     for (final message in observed) message.id: message,
   };
+  // Same order as compareThreadRepliesChronologically, so replies don't
+  // move when the query lands.
   return byId.values.toList()..sort((a, b) {
-    final order = a.createdAt.compareTo(b.createdAt);
+    final order = a.createdAtMs.compareTo(b.createdAtMs);
     return order != 0 ? order : a.id.compareTo(b.id);
   });
+}
+
+/// Resolve the leading visible reply by identity before relay rows reindex
+/// the list. This also works when the relay drops the first visible row.
+({int index, double alignment})? _threadPreviewAnchor(
+  Iterable<ItemPosition> positions,
+  List<TimelineMessage> preview,
+  List<TimelineMessage> replies,
+  double top,
+) {
+  final indices = {for (final (i, reply) in replies.indexed) reply.id: i + 1};
+  final visible =
+      positions
+          .where(
+            (position) =>
+                position.index <= preview.length &&
+                position.itemLeadingEdge < 1 &&
+                position.itemTrailingEdge > top,
+          )
+          .toList()
+        ..sort((a, b) => a.index.compareTo(b.index));
+  for (final position in visible) {
+    if (position.index == 0) return null;
+    final index = indices[preview[position.index - 1].id];
+    if (index == null) continue;
+    return (index: index, alignment: position.itemLeadingEdge.clamp(0, 1));
+  }
+  return null;
+}
+
+void _useThreadLandingHighlight(
+  String? initialMessageId,
+  bool initialTargetReadyForHighlight,
+  bool reducedLandingHighlightMotion,
+  Animation<double>? routeAnimation,
+  ValueNotifier<String?> highlightedMessageId,
+) {
+  useEffect(
+    () {
+      final messageId = initialMessageId;
+      if (messageId == null || !initialTargetReadyForHighlight) {
+        return null;
+      }
+      var disposed = false;
+      Timer? revealTimer;
+      Timer? dismissTimer;
+
+      void revealHighlight() {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (disposed) return;
+          revealTimer = Timer(_landingHighlightDelay, () {
+            if (disposed) return;
+            highlightedMessageId.value = messageId;
+            dismissTimer = Timer(
+              _landingHighlightDuration +
+                  (reducedLandingHighlightMotion
+                      ? Duration.zero
+                      : _landingHighlightTransitionDuration),
+              () {
+                if (!disposed) highlightedMessageId.value = null;
+              },
+            );
+          });
+        });
+      }
+
+      void handleRouteStatus(AnimationStatus status) {
+        if (status != AnimationStatus.completed) return;
+        routeAnimation?.removeStatusListener(handleRouteStatus);
+        revealHighlight();
+      }
+
+      if (routeAnimation == null ||
+          routeAnimation.status == AnimationStatus.completed) {
+        revealHighlight();
+      } else {
+        routeAnimation.addStatusListener(handleRouteStatus);
+      }
+
+      return () {
+        disposed = true;
+        routeAnimation?.removeStatusListener(handleRouteStatus);
+        revealTimer?.cancel();
+        dismissTimer?.cancel();
+      };
+    },
+    [
+      initialMessageId,
+      initialTargetReadyForHighlight,
+      reducedLandingHighlightMotion,
+      routeAnimation,
+    ],
+  );
 }

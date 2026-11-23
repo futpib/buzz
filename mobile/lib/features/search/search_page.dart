@@ -35,6 +35,8 @@ import '../channels/channel_management_provider.dart';
 import '../channels/channels_provider.dart';
 import '../channels/small_avatar.dart';
 import '../channels/message_content.dart';
+import '../channels/message_content/preview_text.dart'
+    show messagePreviewIdentityKeys;
 import '../channels/date_formatters.dart';
 import '../forum/forum_thread_page.dart';
 import '../profile/profile_provider.dart';
@@ -154,6 +156,14 @@ class SearchPage extends HookConsumerWidget {
     final toolbar = DuoToolbarScope.maybeOf(context);
     final hasStrip = toolbar?.strip != null;
     final compactDuo = hasStrip && isCompactDuoWindow(context);
+    final expandedIos =
+        nativeIos &&
+        usesConversationPanes(
+          context,
+          strip: toolbar?.strip,
+          windowSize:
+              View.of(context).physicalSize / View.of(context).devicePixelRatio,
+        );
     return DuoToolbarPortal(
       strip: toolbar?.strip,
       active:
@@ -193,7 +203,11 @@ class SearchPage extends HookConsumerWidget {
                       Padding(
                         padding: EdgeInsets.fromLTRB(
                           Grid.gutter,
-                          compactDuo ? Grid.xs : Grid.half,
+                          expandedIos
+                              ? Grid.twelve
+                              : compactDuo
+                              ? Grid.xs
+                              : Grid.half,
                           Grid.gutter,
                           Grid.xxs,
                         ),

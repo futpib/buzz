@@ -782,8 +782,13 @@ void main() {
         bool isCatchUp(Map<String, dynamic> f) =>
             f['since'] != null &&
             (f['kinds'] as List).contains(EventKind.streamMessage);
-        int catchUps() =>
-            relay.queries.where((filters) => filters.any(isCatchUp)).length;
+        bool isChannelCatchUp(Map<String, dynamic> f) =>
+            isCatchUp(f) && (f['#h'] as List? ?? const []).contains(_channel);
+        // Count one channel's catch-up across bounded request batches.
+        int catchUps() => relay.queries
+            .expand((filters) => filters)
+            .where(isChannelCatchUp)
+            .length;
         expect(unread(), 0);
         final catchUpsBefore = catchUps();
         relay.failQuery(isCatchUp, body: '{"error":"query timed out"}');
@@ -811,7 +816,7 @@ void main() {
         // per-channel reads, and only one channel's read fails. That channel
         // is caught up on the retry.
         relay
-          ..failQuery(isCatchUp)
+          ..failQuery(isChannelCatchUp)
           ..refuseReq(
             (f) =>
                 isCatchUp(f) &&
