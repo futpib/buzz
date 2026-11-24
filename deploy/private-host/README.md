@@ -131,7 +131,11 @@ messages to isolated per-thread ACP sessions; set `BUZZ_ACP_SESSION_POLICY` to
 
 The launcher uses each bridge identity's public key as slopd-acp's stable
 session scope, so changing the configured slopd account or backend does not
-strand its sessions. Ready panes idle for an hour are evicted to resumable
+strand its sessions. For Codex or Claude quota failover, set
+`BUZZ_AGENT_ACCOUNT_POOL` in that service's environment to a named
+`[account_pools.NAME]` in slopd config. It overrides `BUZZ_AGENT_ACCOUNT`;
+members must use the same backend and matching model/preset arguments.
+Ready panes idle for an hour are evicted to resumable
 sessions by default, and closed sessions remain discoverable for 90 days.
 `BUZZ_AGENT_IDLE_TIMEOUT_SECS`, `BUZZ_AGENT_SESSION_RETENTION_SECS`,
 `BUZZ_AGENT_LEASE_TTL_SECS`, and `BUZZ_AGENT_HANDOFF_GRACE_SECS` override those

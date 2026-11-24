@@ -106,8 +106,20 @@ if [[ -n "${BUZZ_AGENT_COMMAND:-}" ]]; then
   agent_args="${BUZZ_AGENT_ARGS:-}"
 else
   : "${SLOPD_ACP_BIN:?SLOPD_ACP_BIN is required}"
-  : "${BUZZ_AGENT_ACCOUNT:?BUZZ_AGENT_ACCOUNT is required}"
   : "${BUZZ_AGENT_BACKEND:?BUZZ_AGENT_BACKEND is required}"
+  # A pool overrides the service's single-account default without changing the
+  # bot identity or durable ACP session scope.
+  if [[ -n "${BUZZ_AGENT_ACCOUNT_POOL:-}" ]]; then
+    account_flag=--account-pool
+    account_name="${BUZZ_AGENT_ACCOUNT_POOL}"
+  else
+    account_flag=--account
+    account_name="${BUZZ_AGENT_ACCOUNT:?BUZZ_AGENT_ACCOUNT or BUZZ_AGENT_ACCOUNT_POOL is required}"
+  fi
+  if [[ "${account_name}" == *,* ]]; then
+    echo "buzz-slopd-agent: account or pool name must contain no commas" >&2
+    exit 1
+  fi
 
   slopd_socket="${SLOPD_SOCKET:-${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is required}/slopd-buzz-agent/slopd.sock}"
   session_scope="${BUZZ_AGENT_SESSION_SCOPE:-${public_key}}"
@@ -131,7 +143,7 @@ else
     exit 1
   fi
   agent_command="${SLOPD_ACP_BIN}"
-  agent_args="--socket,${slopd_socket},--account,${BUZZ_AGENT_ACCOUNT},--backend,${BUZZ_AGENT_BACKEND},--session-scope,${session_scope},--idle-timeout,${idle_timeout},--session-retention,${session_retention},--lease-ttl,${lease_ttl},--handoff-grace,${handoff_grace},--orphan-policy,kill,--inherit-env,BUZZ_PRIVATE_KEY,--inherit-env,BUZZ_RELAY_URL,--inherit-env,BUZZ_AUTH_TAG,--inherit-env,BUZZ_API_TOKEN"
+  agent_args="--socket,${slopd_socket},${account_flag},${account_name},--backend,${BUZZ_AGENT_BACKEND},--session-scope,${session_scope},--idle-timeout,${idle_timeout},--session-retention,${session_retention},--lease-ttl,${lease_ttl},--handoff-grace,${handoff_grace},--orphan-policy,kill,--inherit-env,BUZZ_PRIVATE_KEY,--inherit-env,BUZZ_RELAY_URL,--inherit-env,BUZZ_AUTH_TAG,--inherit-env,BUZZ_API_TOKEN"
 fi
 
 buzz_args=(
