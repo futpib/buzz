@@ -14,7 +14,8 @@ use buzz_datastore_tracing::datastore_span;
 
 use crate::{
     error::Result, event::row_to_stored_event, observability, route_proof::ChannelScoped,
-    thread::ThreadSummary, Db, ReadSession, ReadSessionInner, RouteDecision, RoutePredicate,
+    thread::ThreadSummary, Db, DbError, ReadSession, ReadSessionInner, RouteDecision,
+    RoutePredicate, Scope,
 };
 
 /// One retained reply in a newest-first thread window.
@@ -130,6 +131,7 @@ pub(crate) async fn get_thread_window_on(
         " ORDER BY tm.event_created_at DESC, tm.event_id ASC LIMIT ${param_idx}"
     ));
 
+    // scope-lint: manual: the base query filters tm.community_id and tm.channel_id and joins events on the same community.
     let mut sql_query = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(query.community_id.as_uuid())
         .bind(query.root_event_id)
@@ -244,11 +246,19 @@ pub(crate) async fn get_thread_window_on(
 impl Db {
     /// Fetch a newest-first thread window and retain its proved read session
     /// for request-scoped aux queries.
+    /// The scope must match the query's community and channel.
     #[datastore_span(name = "get_thread_window", system = "postgresql")]
     pub async fn get_thread_view_with_session(
         &self,
+        scope: Scope,
         query: ThreadWindowQuery<'_>,
     ) -> Result<(ThreadWindow, ReadSession)> {
+        let (community, channel) = scope.channel_key()?;
+        if community != query.community_id || channel != query.channel_id {
+            return Err(DbError::InvalidData(
+                "thread view query does not match its scope".into(),
+            ));
+        }
         let path = if query.cursor.is_some() {
             "thread_window_cursor"
         } else {

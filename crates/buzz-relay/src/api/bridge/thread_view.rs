@@ -125,16 +125,19 @@ pub(super) async fn handle(
     });
     let (window, mut session) = state
         .db
-        .get_thread_view_with_session(buzz_db::thread_view::ThreadWindowQuery {
-            community_id: tenant.community(),
-            channel_id,
-            root_event_id: &root_id,
-            parent_event_id: &parent_id,
-            depth_limit: Some(depth_limit),
-            limit,
-            cursor: cursor.clone(),
-            kind_filter: kind_filter.as_deref(),
-        })
+        .get_thread_view_with_session(
+            buzz_db::Scope::Channel(tenant.community(), channel_id),
+            buzz_db::thread_view::ThreadWindowQuery {
+                community_id: tenant.community(),
+                channel_id,
+                root_event_id: &root_id,
+                parent_event_id: &parent_id,
+                depth_limit: Some(depth_limit),
+                limit,
+                cursor: cursor.clone(),
+                kind_filter: kind_filter.as_deref(),
+            },
+        )
         .await
         .map_err(|error| internal_error(&format!("thread window error: {error}")))?;
 

@@ -3,16 +3,16 @@
 //! ignoring case. It keeps the name on the oldest unarchived channel and picks
 //! a new name that no other listed channel has.
 //!
-//! Migration 0083 then adds the unique index. It refuses to run over
+//! Migration 0084 then adds the unique index. It refuses to run over
 //! duplicates that were not renamed. Otherwise it builds the index itself on a
 //! populated table under its lock budget, accepts a valid concurrent prebuild
 //! without replacing it, and rejects an invalid one.
 
 use super::*;
 
-/// The last migration before 0083. Duplicates can exist, and the plan has
+/// The last migration before 0084. Duplicates can exist, and the plan has
 /// work to do, only before the index does.
-const BEFORE_INDEX: i64 = 82;
+const BEFORE_INDEX: i64 = 83;
 
 const PLAN_SQL: &str =
     include_str!("../../../../../scripts/maintenance/plan_duplicate_listed_channel_renames.sql");

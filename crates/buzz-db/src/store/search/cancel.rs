@@ -17,7 +17,7 @@
 //! connection instead. The abandoned connection stays checked out until the
 //! task is done, so its backend cannot start another caller's statement
 //! before the signal lands. A cancel that cannot reach the backend leaves the
-//! statement to the pool's statement timeout ([`crate::pool_options`]).
+//! statement to the pool's statement timeout ([`super::SearchStore::connect`]).
 
 use std::time::Duration;
 
@@ -42,6 +42,7 @@ macro_rules! backend_start_us {
 }
 
 /// This connection's backend: `(pid, backend_start in microseconds)`.
+// scope-lint: manual: reads pg_stat_activity only, no tenant table
 const BACKEND_SQL: &str = concat!(
     "SELECT pid, ",
     backend_start_us!(),
@@ -51,6 +52,7 @@ const BACKEND_SQL: &str = concat!(
 /// Signal the backend `($1 pid, $2 backend_start in microseconds)`: one row
 /// when it is on this server, none otherwise. Public only for its tests.
 #[doc(hidden)]
+// scope-lint: manual: reads pg_stat_activity only, no tenant table
 pub const CANCEL_SQL: &str = concat!(
     "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pid = $1 AND ",
     backend_start_us!(),
@@ -121,7 +123,7 @@ async fn cancel(pool: &PgPool, (pid, started_us): (i32, i64)) -> &'static str {
         let mut conn = match tokio::time::timeout(CANCEL_ACQUIRE_TIMEOUT, pool.acquire()).await {
             Ok(Ok(conn)) => conn,
             Ok(Err(e)) => {
-                tracing::warn!(error_kind = %buzz_db::error::sqlx_error_kind(&e), pid, "search cancel could not get a connection");
+                tracing::warn!(error_kind = %crate::error::sqlx_error_kind(&e), pid, "search cancel could not get a connection");
                 return "error";
             }
             Err(_) => return "pool_busy",
@@ -135,7 +137,7 @@ async fn cancel(pool: &PgPool, (pid, started_us): (i32, i64)) -> &'static str {
             Ok(None) => elsewhere.push(conn),
             Ok(Some(signalled)) => return signal_outcome(signalled),
             Err(e) => {
-                tracing::warn!(error_kind = %buzz_db::error::sqlx_error_kind(&e), pid, "search cancel failed");
+                tracing::warn!(error_kind = %crate::error::sqlx_error_kind(&e), pid, "search cancel failed");
                 return "error";
             }
         }

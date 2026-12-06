@@ -6,6 +6,7 @@
 //!   GET  /media/{sha256_ext}    — BUD-01 serve blob
 //!   HEAD /media/{sha256_ext}    — BUD-01 existence check
 
+use buzz_db::Scope;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -270,7 +271,10 @@ async fn upload_attribution(
 
     let uploader_name = state
         .db
-        .get_user(auth.tenant.community(), &auth.auth_event.pubkey.to_bytes())
+        .get_user(
+            Scope::Home(auth.tenant.community()),
+            &auth.auth_event.pubkey.to_bytes(),
+        )
         .await
         .ok()
         .flatten()
@@ -488,11 +492,14 @@ async fn upload_blob_result(
     let strictness = auth.strictness;
     let attribution = upload_attribution(&state, &auth, &headers).await;
 
-    let serving_write =
-        buzz_deletion::acquire_serving_write(&state.db, auth.tenant.community(), "media_upload")
-            .await
-            .map_err(serving_write_error)
-            .map_err(|e| media_denial(e, strictness))?;
+    let serving_write = buzz_deletion::acquire_media_upload(
+        &state.db,
+        auth.tenant.community(),
+        &auth.auth_event.pubkey,
+    )
+    .await
+    .map_err(serving_write_error)
+    .map_err(|e| media_denial(e, strictness))?;
 
     if auth.route_mode == UploadRouteMode::LegacyMedia {
         metrics::counter!("buzz_media_legacy_upload_route_total").increment(1);
@@ -624,7 +631,7 @@ async fn upload_blob_result(
             let existing = state
                 .db
                 .media_access(
-                    auth.tenant.community(),
+                    Scope::Community(auth.tenant.community()),
                     &descriptor.sha256,
                     ext,
                     &base,
@@ -646,7 +653,7 @@ async fn upload_blob_result(
                 state
                     .db
                     .record_media_publications(
-                        auth.tenant.community(),
+                        Scope::Home(auth.tenant.community()),
                         vec![descriptor.sha256.clone()],
                     )
                     .await
@@ -655,7 +662,7 @@ async fn upload_blob_result(
             state
                 .db
                 .record_media_upload(
-                    auth.tenant.community(),
+                    Scope::Home(auth.tenant.community()),
                     &descriptor.sha256,
                     auth.auth_event.pubkey.as_bytes(),
                 )
@@ -1770,7 +1777,7 @@ mod tests {
             serving_write_error(fenced),
             MediaError::CommunityWriteFenced
         ));
-        let backend = anyhow::Error::from(buzz_db::DbError::Sqlx(sqlx::Error::PoolTimedOut));
+        let backend = anyhow::Error::from(buzz_db::DbError::from(sqlx::Error::PoolTimedOut));
         assert!(matches!(
             serving_write_error(backend),
             MediaError::ServiceUnavailable
@@ -2227,9 +2234,10 @@ mod tests {
                     .await
                     .ok()?,
             );
-            let audit = buzz_audit::AuditService::new(pool.clone());
+            let audit = buzz_audit::AuditService::new(buzz_db::AuditLog::from_pool(pool.clone()));
             let auth = buzz_auth::AuthService::new(config.auth.clone());
-            let search = buzz_search::SearchService::new(pool.clone());
+            let search =
+                buzz_search::SearchService::new(buzz_db::SearchStore::from_pool(pool.clone()));
             let workflow_engine = Arc::new(buzz_workflow::WorkflowEngine::new(
                 db.clone(),
                 buzz_workflow::WorkflowConfig::default(),
@@ -2314,9 +2322,10 @@ mod tests {
                     .await
                     .ok()?,
             );
-            let audit = buzz_audit::AuditService::new(pool.clone());
+            let audit = buzz_audit::AuditService::new(buzz_db::AuditLog::from_pool(pool.clone()));
             let auth = buzz_auth::AuthService::new(config.auth.clone());
-            let search = buzz_search::SearchService::new(pool.clone());
+            let search =
+                buzz_search::SearchService::new(buzz_db::SearchStore::from_pool(pool.clone()));
             let workflow_engine = Arc::new(buzz_workflow::WorkflowEngine::new(
                 db.clone(),
                 buzz_workflow::WorkflowConfig::default(),
@@ -2562,7 +2571,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-up-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
             (rt, state, host)
         }
@@ -2901,7 +2910,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-off-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let sha256 = "d".repeat(64);
@@ -2965,7 +2974,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-enf-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let keys = Keys::generate();
@@ -3035,7 +3044,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-off-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let sha256 = "f".repeat(64);
@@ -3099,7 +3108,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-off-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let sha256 = "a".repeat(64);
@@ -3166,7 +3175,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-off-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let sha256 = "c".repeat(64);
@@ -3321,7 +3330,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-enf-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let keys = Keys::generate();
@@ -3403,7 +3412,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-enf-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let keys = Keys::generate();
@@ -3470,7 +3479,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-enf-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let sha256 = "c".repeat(64);
@@ -3563,7 +3572,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-enf-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let sha256 = "e".repeat(64);
@@ -3645,7 +3654,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-enf-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let keys = Keys::generate();
@@ -3702,7 +3711,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-enf-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let sha256 = "1".repeat(64);
@@ -3773,7 +3782,7 @@ mod tests {
                 panic!("local Postgres not reachable");
             };
             let host = format!("nip-fi-media-enf-{}.local", uuid::Uuid::new_v4().simple());
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let sha256 = "2".repeat(64);
@@ -3852,7 +3861,7 @@ mod tests {
                 "nip-fi-media-enf-hdpos-{}.local",
                 uuid::Uuid::new_v4().simple()
             );
-            rt.block_on(state.db.ensure_configured_community(&host))
+            rt.block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community");
 
             let keys = Keys::generate();
@@ -3953,7 +3962,7 @@ mod tests {
                 uuid::Uuid::new_v4().simple()
             );
             let community = rt
-                .block_on(state.db.ensure_configured_community(&host))
+                .block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("ensure community")
                 .id;
 
@@ -4523,10 +4532,10 @@ mod tests {
             mutate_state(&mut state, |c| c.require_relay_membership = true);
             let keys = Keys::generate();
             let community = rt
-                .block_on(state.db.ensure_configured_community(&host))
+                .block_on(state.db.ensure_configured_community(Scope::Fleet, &host))
                 .expect("community");
             rt.block_on(state.db.add_relay_member(
-                community.id,
+                Scope::Home(community.id),
                 &keys.public_key().to_hex(),
                 "member",
                 None,
@@ -4634,7 +4643,7 @@ mod tests {
 
             let pool = sqlx::PgPool::connect_lazy(&config.database_url).expect("lazy pg pool");
             let db = buzz_db::Db::from_pool(pool.clone());
-            db.ensure_configured_community("relay.example")
+            db.ensure_configured_community(Scope::Fleet, "relay.example")
                 .await
                 .expect("seed relay.example community for host-bound media tests");
             let redis_pool = buzz_pubsub::redis_connection(&config.redis_url).expect("redis pool");
@@ -4643,9 +4652,10 @@ mod tests {
                     .await
                     .expect("pubsub manager"),
             );
-            let audit = buzz_audit::AuditService::new(pool.clone());
+            let audit = buzz_audit::AuditService::new(buzz_db::AuditLog::from_pool(pool.clone()));
             let auth = buzz_auth::AuthService::new(config.auth.clone());
-            let search = buzz_search::SearchService::new(pool.clone());
+            let search =
+                buzz_search::SearchService::new(buzz_db::SearchStore::from_pool(pool.clone()));
             let workflow_engine = Arc::new(buzz_workflow::WorkflowEngine::new(
                 db.clone(),
                 buzz_workflow::WorkflowConfig::default(),

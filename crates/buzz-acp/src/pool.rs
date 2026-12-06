@@ -910,6 +910,16 @@ impl ChannelInfoResolver {
         }
     }
 
+    /// The channel's type (`"dm"`, `"stream"`, ...) if its metadata is
+    /// already known, without fetching it.
+    pub fn cached_channel_type(&self, channel_id: Uuid) -> Option<String> {
+        self.cache
+            .read()
+            .ok()?
+            .get(&channel_id)
+            .map(|info| info.channel_type.clone())
+    }
+
     pub async fn resolve_channel_metadata(&self, channel_id: Uuid) -> Option<PromptChannelInfo> {
         if let Some(info) = self
             .cache
@@ -1072,6 +1082,10 @@ impl AgentPool {
     /// loop skips failed agents — `new()` would pack agents densely and break
     /// the index invariant.
     pub fn from_slots(slots: Vec<Option<OwnedAgent>>) -> Self {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "at most one result per agent slot is in flight"
+        )]
         let (result_tx, result_rx) = mpsc::unbounded_channel();
         let active = vec![0; slots.len()];
         Self {
