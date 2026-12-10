@@ -50,10 +50,6 @@ pre-commit:
       glob: ["web/**"]
       run: just web-fix
       stage_fixed: true
-    mobile-fmt:
-      glob: ["mobile/**"]
-      run: just mobile-fmt
-      stage_fixed: true
     migration-lint:
       glob: ["migrations/**", "schema/**", "crates/buzz-push-gateway/migrations/**", "crates/buzz-push-gateway/schema/**", "crates/buzz-webhook-gateway/migrations/**", "crates/buzz-migration-lint/**"]
       run: just migration-lint
@@ -97,7 +93,3 @@ pre-push:
         # An orphaned nextest otherwise spins on the dead pty's input.
         NEXTEST_NO_INPUT_HANDLER: "1"
       run: ./scripts/without-git-env.sh just test-unit
-    mobile-checks:
-      files: git diff --name-only origin/main...HEAD
-      glob: ["mobile/**", "Justfile", "Justfile.fork", "scripts/test-mobile-gateway-recipes.sh"]
-      run: ./scripts/without-git-env.sh sh -c 'just mobile-check && just mobile-test'

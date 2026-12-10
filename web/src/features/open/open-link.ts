@@ -23,7 +23,7 @@ export type OpenLink = { href: string; opensInMobileApp: boolean };
  * destination in the selected community. Keep in sync with `parseBuzzLink` in
  * block/buzz-app src/features/navigation/buzz-links.ts and the navigation arms
  * of `handle_deep_link_url` in desktop/src-tauri/src/deep_link.rs.
- * `opensInMobileApp` mirrors mobile/lib/shared/deeplink/deep_link.dart.
+ * `opensInMobileApp` mirrors lib/shared/deeplink/deep_link.dart in block/buzz-mobile.
  * `dm/new` opens a New message draft addressed to `to` and sends nothing; only
  * Buzz 1.0 (block/buzz-app) reads it, so the Buzz 0.X desktop app and mobile
  * don't.
