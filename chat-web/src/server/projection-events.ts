@@ -8,6 +8,9 @@ const AUXILIARY_KINDS = [5, 7, 9005, 40003];
 const AUXILIARY_DELETION_KINDS = [5, 9005];
 const AUXILIARY_TARGET_CHUNK = 1_000;
 const AUXILIARY_QUERY_LIMIT = 5_000;
+// Yield the shared relay connection between history pages so foreground reads
+// do not wait behind thousands of messages and their signature verification.
+const HISTORY_PAGE_LIMIT = 200;
 
 export type RelayQuery = (filters: RelayFilter[]) => Promise<NostrEvent[]>;
 
@@ -98,7 +101,7 @@ export async function loadChannelMessageWindow(
   viewerPubkey: string,
   cursor: ChannelTimelineCursor | null,
   windowLimit = 20,
-  pageLimit = 1_000,
+  pageLimit = HISTORY_PAGE_LIMIT,
 ): Promise<ChannelMessageWindow> {
   const messages = new Map<string, NostrEvent>();
   const decorations = new Map<string, NostrEvent>();
@@ -187,7 +190,7 @@ export async function loadChannelMessageWindow(
 export async function loadCompleteChannelHistory(
   query: RelayQuery,
   channelId: string,
-  pageLimit = 1_000,
+  pageLimit = HISTORY_PAGE_LIMIT,
 ): Promise<NostrEvent[]> {
   const events = new Map<string, NostrEvent>();
   let until: number | undefined;

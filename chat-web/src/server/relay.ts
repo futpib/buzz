@@ -14,6 +14,7 @@ type FrameListener = (frame: RelayFrame) => void;
 
 const OPEN_TIMEOUT_MS = 4_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+const QUERY_DEADLINE_MS = 60_000;
 const MAX_QUERY_EVENTS = 5_000;
 const VERIFIED_EVENT_CACHE_LIMIT = 20_000;
 const globalRelay = globalThis as typeof globalThis & {
@@ -82,6 +83,7 @@ export class RelayConnection {
   readonly relayUrl: string;
   private readonly socket: WebSocket;
   private readonly listeners = new Set<FrameListener>();
+  private readonly queryProgressListeners = new Set<() => void>();
   private readonly queryQueue = new RelayQueryQueue();
   private closed = false;
   private authenticated = false;
@@ -187,17 +189,30 @@ export class RelayConnection {
     const subscriptionId = `web-query-${randomUUID()}`;
     const events = new Map<string, NostrEvent>();
     return new Promise<NostrEvent[]>((resolve, reject) => {
-      const timeout = setTimeout(
+      const expire = () =>
+        finish(
+          new Error(
+            `Relay query timed out (${events.size} verified events received)`,
+          ),
+        );
+      let idleTimeout = setTimeout(expire, REQUEST_TIMEOUT_MS);
+      const onProgress = () => {
+        clearTimeout(idleTimeout);
+        idleTimeout = setTimeout(expire, REQUEST_TIMEOUT_MS);
+      };
+      const deadline = setTimeout(
         () =>
           finish(
             new Error(
-              `Relay query timed out (${events.size} verified events received)`,
+              `Relay query exceeded its time limit (${events.size} verified events received)`,
             ),
           ),
-        REQUEST_TIMEOUT_MS,
+        QUERY_DEADLINE_MS,
       );
       const cleanup = () => {
-        clearTimeout(timeout);
+        clearTimeout(idleTimeout);
+        clearTimeout(deadline);
+        this.queryProgressListeners.delete(onProgress);
         this.listeners.delete(onFrame);
         this.socket.removeEventListener("close", onClose);
         if (this.isOpen()) {
@@ -213,8 +228,13 @@ export class RelayConnection {
         if (frame[1] !== subscriptionId) return;
         if (frame[0] === "EVENT") {
           const event = asEvent(frame[2]);
-          if (event && verifiedEvents.accepts(event))
+          if (event && verifiedEvents.accepts(event) && !events.has(event.id)) {
             events.set(event.id, event);
+            // Queries share one ordered socket: a large page can delay another
+            // query's first frame. Verified progress keeps both idle timers
+            // alive, while each query retains its fixed total deadline.
+            for (const listener of this.queryProgressListeners) listener();
+          }
           if (events.size > MAX_QUERY_EVENTS) {
             finish(new Error("Relay query exceeded the event limit"));
           }
@@ -227,6 +247,7 @@ export class RelayConnection {
       const onClose = () =>
         finish(new Error("Relay WebSocket closed during query"));
       this.listeners.add(onFrame);
+      this.queryProgressListeners.add(onProgress);
       this.socket.addEventListener("close", onClose, { once: true });
       this.socket.send(JSON.stringify(["REQ", subscriptionId, ...filters]));
     });
