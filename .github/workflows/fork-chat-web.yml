@@ -1,0 +1,28 @@
+name: Fork Chat Web
+on:
+  push:
+    branches: [main, release]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: fork-chat-web-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  chat-web:
+    name: Chat Web
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: ./.github/actions/setup
+        with:
+          pnpm: "true"
+      - name: Typecheck and test
+        run: just chat-web-check
+      - name: Build
+        run: just chat-web-build

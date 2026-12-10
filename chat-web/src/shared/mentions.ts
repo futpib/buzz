@@ -1,4 +1,4 @@
-import { mentionOccurrences } from "../../../desktop/src/shared/lib/mentionOccurrences";
+import { mentionOccurrences } from "./mentionOccurrences";
 
 export type MentionMember = { pubkey: string; name: string };
 export type MentionRef = { pubkey: string; displayName: string };

@@ -1,10 +1,8 @@
 /**
  * Generate the mobile emoji dataset from emoji-mart.
  *
- * Desktop's emoji picker, autocomplete, and reaction display names all read
- * `@emoji-mart/data/sets/15/native.json` (see
- * `desktop/src/features/custom-emoji/ui/EmojiPicker.tsx` and
- * `desktop/src/shared/lib/emojiName.ts`). Mobile can't consume the npm package,
+ * The hosted chat client uses `@emoji-mart/data/sets/15/native.json`.
+ * Mobile can't consume the npm package,
  * so this script projects the same source into a trimmed JSON asset that ships
  * with the Flutter app. Same ids, same names, same keywords, same category
  * order — so a `:shortcode:` means the same thing on both clients.
@@ -21,12 +19,12 @@ const mobileRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(mobileRoot, "..");
 
 const DATA_SUBPATH = "@emoji-mart/data/sets/15/native.json";
-// `EMOJI_MART_DATA` lets a git worktree (which has no desktop/node_modules of
+// `EMOJI_MART_DATA` lets a git worktree (which has no chat-web/node_modules of
 // its own) point at the main checkout's install instead of paying for a full
 // `pnpm install` just to regenerate a committed asset.
 const SOURCE =
   process.env.EMOJI_MART_DATA ??
-  path.join(repoRoot, "desktop/node_modules", DATA_SUBPATH);
+  path.join(repoRoot, "chat-web/node_modules", DATA_SUBPATH);
 const OUTPUT = path.join(mobileRoot, "assets/emoji/emoji-data.json");
 
 let raw;
@@ -35,10 +33,10 @@ try {
 } catch {
   console.error(
     `Missing emoji-mart data at ${SOURCE}.\n` +
-      "Run `pnpm install` in desktop/ first — this script projects the same\n" +
-      "dataset the desktop picker uses so the two clients cannot drift.\n" +
+      "Run `pnpm install` at the repository root first — this script projects the same\n" +
+      "dataset the hosted chat client uses so the two clients cannot drift.\n" +
       "From a worktree, point EMOJI_MART_DATA at the main checkout's copy:\n" +
-      `  EMOJI_MART_DATA=<main-checkout>/desktop/node_modules/${DATA_SUBPATH}`,
+      `  EMOJI_MART_DATA=<main-checkout>/chat-web/node_modules/${DATA_SUBPATH}`,
   );
   process.exit(1);
 }

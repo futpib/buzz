@@ -241,10 +241,10 @@ git -C "$repo_root" check-ignore -q mobile/android/worktree.properties \
 git -C "$repo_root" check-ignore -q mobile/android/AppOverrides.properties \
   && pass "Android developer override file is gitignored" \
   || fail "mobile/android/AppOverrides.properties must be gitignored"
-grep -Eq '^\s+\./scripts/mobile-worktree-overrides\.sh$' "$repo_root/Justfile" \
+grep -Eq '^\s+\./scripts/mobile-worktree-overrides\.sh$' "$repo_root/Justfile.fork" \
   && pass "just mobile-dev applies the worktree identity" \
   || fail "Justfile mobile-dev must run scripts/mobile-worktree-overrides.sh"
-grep -Eq '^\s+\./scripts/mobile-worktree-clean\.sh$' "$repo_root/Justfile" \
+grep -Eq '^\s+\./scripts/mobile-worktree-clean\.sh$' "$repo_root/Justfile.fork" \
   && pass "just mobile-clean is wired to the cleanup script" \
   || fail "Justfile mobile-clean must run scripts/mobile-worktree-clean.sh"
 

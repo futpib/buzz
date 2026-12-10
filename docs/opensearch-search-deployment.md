@@ -34,9 +34,9 @@ load that takes too long but does not stop a helper that hangs.
 1. Deploy a release that lists `search_outbox` and `search_backfill` as
    pending deletion-scoped tables
    ([block/buzz#9871](https://github.com/block/buzz/pull/9871)). Deletion
-   code that predates it rejects the catalog once migration `0107` runs,
+   code that predates it rejects the catalog once migration `0106` runs,
    which stops community deletion.
-2. Deploy the release with migrations `0107` to `0111`. Nothing is queued
+2. Deploy the release with migrations `0106` to `0110`. Nothing is queued
    until the setting is on.
 3. Set `BUZZ_OPENSEARCH_URL` on every relay in one deploy. A relay queues
    only its own writes, so one without the setting leaves the index without
@@ -70,7 +70,7 @@ generation's index by name, checking the table at most every 5 seconds.
 Backfill progress records the generation it was made for, so a new
 generation backfills every community without clearing the old progress.
 
-The first relay with migration `0114` to hold the indexer lease records the
+The first relay with migration `0113` to hold the indexer lease records the
 index the alias `buzz-messages` points at (such as `buzz-messages-v3`, from
 before generations) as generation 1 and keeps its backfill progress. An
 adopted index of a mapping version the relay does not support is never
@@ -104,7 +104,7 @@ retiring generation 1 deletes the recreated index.
 
 #### Upgrade order
 
-1. Deploy the release with migration `0114` to every relay and to
+1. Deploy the release with migration `0113` to every relay and to
    `buzz-admin deletions`. Mixed old and new relays are safe while generation
    1 is active.
 2. Deploy the release with migration `0125` (adds nullable
@@ -505,11 +505,11 @@ Start the relay with local OpenSearch in one command (auto-starts the
 `BUZZ_OPENSEARCH_URL=http://localhost:9200`):
 
 ```sh
-just search=1 relay           # or `just search=1 dev` with the desktop app
+just search=1 relay
 ```
 
 Or uncomment `BUZZ_OPENSEARCH_URL=http://localhost:9200` in `.env` —
-`just relay` and `just dev` will then start `buzz-opensearch` automatically.
+`just relay` will then start `buzz-opensearch` automatically.
 
 Inspect the index or run the full Postgres + OpenSearch search test suite:
 

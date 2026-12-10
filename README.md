@@ -153,6 +153,10 @@ The Flutter client is in [`mobile/`](mobile/). See [mobile/README.md](mobile/REA
 
 ## Quick start
 
+This fork also keeps the hosted [chat-web](chat-web/README.md) client and the
+[mobile](mobile/README.md) client. See [fork maintenance](docs/fork-maintenance.md)
+for their checks, the upstream boundary, and recovery of the retired desktop tree.
+
 This stands up the relay locally. For the desktop app, see [block/buzz-app](https://github.com/block/buzz-app); for the mobile app, see [mobile/README.md](mobile/README.md).
 
 You'll need [Docker](https://docs.docker.com/get-docker/) and [Hermit](https://cashapp.github.io/hermit/) (or Rust 1.88+, Node 24+, pnpm 10+, `just`).

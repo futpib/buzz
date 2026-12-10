@@ -320,8 +320,9 @@ message timestamps; unavailable activity leaves channels visible with Retry.
 Mobile reads and writes the encrypted kind-30078 `channel-filter` preference
 for the current account and community. Its desktop counterpart is the separate
 [buzz-app implementation](https://github.com/block/buzz-app/pull/1297), including
-both browser and packaged-native writers. The older `desktop/` client in this
-repository does not implement this lane. Mobile preserves metadata registers,
+both browser and packaged-native writers. The older `desktop/` client has been
+retired from this fork; see [fork maintenance](../docs/fork-maintenance.md).
+Mobile preserves metadata registers,
 null All tombstones, durations, and unrelated record fields.
 A cached copy is display-only until a complete relay read succeeds. Writes read
 the fresh record, publish one update, and confirm the mode and duration on relay
