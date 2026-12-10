@@ -16,6 +16,7 @@ if (process.env.GITHUB_EVENT_NAME === "pull_request") {
 }
 for (const key of [
   "rust",
+  "git-gate",
   "desktop",
   "desktop-rust",
   "web",

@@ -104,22 +104,25 @@ build-release:
 # Run repo lint, formatting, and repository policy checks
 check: fmt-check clippy sqlx-boundary-check migration-lint scope-lint-check desktop-check desktop-tauri-fmt-check desktop-tauri-clippy web-check mobile-check security-review-check file-size-check
 
-# Fail when a crate other than buzz-db (and the separate push gateway) depends
+# Fail when a crate outside buzz-db and the standalone push and webhook gateways depends
 # on SQLx, or turns on buzz-db's test-support feature, outside its
 # dev-dependencies, and test that check.
 sqlx-boundary-check:
     python3 scripts/check-sqlx-boundary.py
     python3 scripts/test-sqlx-boundary.py
 
-# Fail when a buzz-db statement on a tenant table does not filter on
-# community_id (see crates/buzz-scope-lint), and test that check.
+# Fail when a buzz-db or buzz-relay statement on a tenant table does not
+# filter on community_id, or a SQLx migrator escapes buzz-db's locked
+# migration runner (see crates/buzz-scope-lint), and test that check.
 scope-lint-check:
     cargo test -q -p buzz-scope-lint
     cargo run -q -p buzz-scope-lint -- crates/buzz-db
+    cargo run -q -p buzz-scope-lint -- crates/buzz-relay
 
 # Fail when a migration or a desired-state schema file breaks a rule in
-# docs/database.md: new triggers, functions or foreign keys, data writes,
-# a missing lock_timeout, community_id keys, or the schema layout.
+# docs/database.md: migration timestamp naming, new triggers, functions or
+# foreign keys, data writes, a missing lock_timeout, community_id keys, or
+# the schema layout.
 migration-lint:
     cargo run -q -p buzz-migration-lint
 
@@ -145,6 +148,10 @@ fmt:
 # Check formatting without modifying files
 fmt-check:
     cargo fmt --all -- --check
+
+# Prove the governed Git decision (crates/buzz-git-gate) with Verus
+verify-git-gate:
+    ./scripts/verify-git-gate.sh
 
 # Run clippy with warnings as errors
 clippy:
@@ -606,15 +613,12 @@ relay: bootstrap _ensure-migrations
     set -euo pipefail
     export PATH="{{justfile_directory()}}/bin:$PATH"
     _caller_os_url="${BUZZ_OPENSEARCH_URL-}"
-    _caller_os_preview="${BUZZ_OPENSEARCH_PREVIEW-}"
     set -o allexport
     source .env
     set +o allexport
     [[ -n "$_caller_os_url" ]] && export BUZZ_OPENSEARCH_URL="$_caller_os_url"
-    [[ -n "$_caller_os_preview" ]] && export BUZZ_OPENSEARCH_PREVIEW="$_caller_os_preview"
     if [[ -n "{{search}}" ]]; then
         export BUZZ_OPENSEARCH_URL="${BUZZ_OPENSEARCH_URL:-http://localhost:9200}"
-        export BUZZ_OPENSEARCH_PREVIEW="${BUZZ_OPENSEARCH_PREVIEW:-true}"
     fi
     cargo run -p buzz-relay
 
@@ -628,15 +632,12 @@ relay-web: bootstrap _ensure-migrations
     set -euo pipefail
     export PATH="{{justfile_directory()}}/bin:$PATH"
     _caller_os_url="${BUZZ_OPENSEARCH_URL-}"
-    _caller_os_preview="${BUZZ_OPENSEARCH_PREVIEW-}"
     set -o allexport
     source .env
     set +o allexport
     [[ -n "$_caller_os_url" ]] && export BUZZ_OPENSEARCH_URL="$_caller_os_url"
-    [[ -n "$_caller_os_preview" ]] && export BUZZ_OPENSEARCH_PREVIEW="$_caller_os_preview"
     if [[ -n "{{search}}" ]]; then
         export BUZZ_OPENSEARCH_URL="${BUZZ_OPENSEARCH_URL:-http://localhost:9200}"
-        export BUZZ_OPENSEARCH_PREVIEW="${BUZZ_OPENSEARCH_PREVIEW:-true}"
     fi
     [[ -d node_modules ]] || pnpm install
     pnpm -C web build
@@ -691,15 +692,12 @@ relay-release: bootstrap _ensure-migrations
     #!/usr/bin/env bash
     set -euo pipefail
     _caller_os_url="${BUZZ_OPENSEARCH_URL-}"
-    _caller_os_preview="${BUZZ_OPENSEARCH_PREVIEW-}"
     set -o allexport
     source .env
     set +o allexport
     [[ -n "$_caller_os_url" ]] && export BUZZ_OPENSEARCH_URL="$_caller_os_url"
-    [[ -n "$_caller_os_preview" ]] && export BUZZ_OPENSEARCH_PREVIEW="$_caller_os_preview"
     if [[ -n "{{search}}" ]]; then
         export BUZZ_OPENSEARCH_URL="${BUZZ_OPENSEARCH_URL:-http://localhost:9200}"
-        export BUZZ_OPENSEARCH_PREVIEW="${BUZZ_OPENSEARCH_PREVIEW:-true}"
     fi
     cargo run -p buzz-relay --release
 
@@ -998,6 +996,34 @@ mobile-clean:
 
 # Apply database migrations
 migrate: _ensure-migrations
+
+# Create a new timestamped migration file (target: relay, push-gateway, or webhook-gateway)
+new-migration name target="relay":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export LC_ALL=C
+    name={{quote(name)}}
+    target={{quote(target)}}
+    case "$target" in
+        relay) dir="migrations" ;;
+        push-gateway) dir="crates/buzz-push-gateway/migrations" ;;
+        webhook-gateway) dir="crates/buzz-webhook-gateway/migrations" ;;
+        *)
+            echo "Error: unknown target '$target' (expected: relay, push-gateway, webhook-gateway)" >&2
+            exit 1 ;;
+    esac
+    if [[ ! "$name" =~ ^[a-z0-9_]+$ || "$name" == _* || "$name" == *_ || "$name" == *__* || ! "$name" =~ [a-z] ]]; then
+        echo "Error: migration name '$name' must be lowercase snake_case (e.g. add_widget_index)" >&2
+        exit 1
+    fi
+    ts="$(date -u +%Y%m%d%H%M%S)"
+    if compgen -G "${dir}/${ts}_*.sql" >/dev/null; then
+        echo "Error: a migration with timestamp ${ts} already exists in ${dir}; retry in a second" >&2
+        exit 1
+    fi
+    file="${dir}/${ts}_${name}.sql"
+    printf "SET LOCAL lock_timeout = '5s';\n\n" > "$file"
+    echo "Created ${file}"
 
 # ─── Utilities ────────────────────────────────────────────────────────────────
 

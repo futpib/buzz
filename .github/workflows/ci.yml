@@ -25,6 +25,7 @@ jobs:
       pull-requests: read
     outputs:
       rust: ${{ steps.selection.outputs.rust }}
+      git-gate: ${{ steps.selection.outputs.git-gate }}
       desktop: ${{ steps.selection.outputs.desktop }}
       desktop-rust: ${{ steps.selection.outputs.desktop-rust }}
       web: ${{ steps.selection.outputs.web }}
@@ -51,6 +52,7 @@ jobs:
           # runtime directories remains covered by the directory filters below.
           filters: |
             rust:
+              - 'examples/buzz-coordinator-bot/**'
               - 'crates/**'
               # Every workspace member outside crates/ (Cargo.toml `members`).
               # scripts/ci-selection.test.mjs fails when one is missing.
@@ -68,6 +70,12 @@ jobs:
               - 'scripts/start-relay-for-tests.sh'
               - 'bin/pgschema'
               - 'bin/.pgschema-*.pkg'
+              - 'bin/verus'
+              - 'bin/cargo-verus'
+              - 'bin/.verus-*.pkg'
+              - 'bin/packages/verus.hcl'
+              - 'bin/hermit.hcl'
+              - 'scripts/verify-git-gate.sh'
               - 'scripts/check-postgres-test-discovery.py'
               - 'scripts/test-postgres-test-discovery.sh'
               - 'scripts/test-postgres-test-wrapper.sh'
@@ -83,6 +91,24 @@ jobs:
               - 'scripts/ci-apt-retry.sh'
               - 'scripts/ci-hermit-retry.sh'
               - 'Justfile'
+            # What can change the Verus proof of buzz-git-gate. Each path also
+            # selects rust, whose Unit Tests job runs the proof.
+            git-gate:
+              - 'crates/buzz-git-gate/**'
+              - 'scripts/verify-git-gate.sh'
+              - 'bin/verus'
+              - 'bin/cargo-verus'
+              - 'bin/.verus-*.pkg'
+              - 'bin/packages/verus.hcl'
+              - 'bin/hermit.hcl'
+              - 'rust-toolchain.toml'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'Justfile'
+              - 'scripts/ci-hermit-retry.sh'
+              - '.github/actions/**'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/_ci-rust.yml'
             desktop:
               - '.github/workflows/ci.yml'
               - '.github/workflows/_ci-desktop.yml'
@@ -227,6 +253,7 @@ jobs:
     uses: $/.github/workflows/_ci-rust.yml
     with:
       rust: ${{ needs.changes.outputs.rust == 'true' }}
+      git_gate: ${{ needs.changes.outputs.git-gate == 'true' }}
       desktop_rust: ${{ needs.changes.outputs.desktop-rust == 'true' }}
       lane: required
 
@@ -237,6 +264,7 @@ jobs:
     uses: $/.github/workflows/_ci-rust.yml
     with:
       rust: ${{ needs.changes.outputs.rust == 'true' }}
+      git_gate: ${{ needs.changes.outputs.git-gate == 'true' }}
       desktop_rust: ${{ needs.changes.outputs.desktop-rust == 'true' }}
       lane: cross-compile
 
