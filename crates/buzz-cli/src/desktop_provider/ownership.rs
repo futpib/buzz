@@ -101,9 +101,15 @@ pub(super) fn proc_net_tcp_uid(table: &str, server: u16, client: u16) -> Option<
     let remote = format!("0100007F:{client:04X}");
     table.lines().skip(1).find_map(|line| {
         let cols: Vec<&str> = line.split_whitespace().collect();
-        (cols.get(1) == Some(&local.as_str()) && cols.get(2) == Some(&remote.as_str()))
-            .then(|| cols.get(7)?.parse().ok())
-            .flatten()
+        if cols.get(1)? != &local || cols.get(2)? != &remote {
+            return None;
+        }
+        // Before accept(), Linux can show an established socket with UID
+        // and inode both zero. Wait for an owner on this same connection.
+        if cols.get(9)?.parse::<u64>().ok()? == 0 {
+            return None;
+        }
+        cols.get(7)?.parse().ok()
     })
 }
 
@@ -170,6 +176,21 @@ mod tests {
     type OwnerLookup = Arc<dyn Fn(u16, u16) -> OwnerFuture + Send + Sync>;
     tokio::task_local! {
         pub(super) static OWNER_LOOKUP: OwnerLookup;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_socket_owner_is_pending_until_accept() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).await.unwrap();
+        let port = client.local_addr().unwrap().port();
+        assert_eq!(server_side_uid(addr.port(), port).await, Ok(None));
+        let (_server, _) = listener.accept().await.unwrap();
+        assert_eq!(
+            server_side_uid(addr.port(), port).await,
+            Ok(Some(current_uid()))
+        );
     }
 
     #[tokio::test(start_paused = true)]
