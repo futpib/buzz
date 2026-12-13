@@ -5,6 +5,16 @@ the coordinator, ACP/slopd integration, direct-parent thread queries, and the
 upload fallback. Mobile use is through the official app from
 [block/buzz-mobile](https://github.com/block/buzz-mobile).
 
+## Agent bridge
+
+This fork keeps [buzz-acp](../crates/buzz-acp/README.md) in the workspace.
+The private host uses it to run external ACP adapters, and the coordinator
+links its library. The upstream retirement of the bundled agent, MCP server,
+Sprig and Kubernetes provider leaves those external adapters independent.
+Run `cargo test -p buzz-acp -p buzz-coordinator-bot` when updating the bridge.
+Keep the channel-scoped lifecycle event (kind 24201) ephemeral on both HTTP
+and WebSocket publishes.
+
 ## Retired clients
 
 The deprecated Buzz 0.X `desktop/` tree and the unused fork of `mobile/`,

@@ -294,7 +294,7 @@ impl Db {
                 }
                 Err(error) => {
                     tracing::warn!(
-                        %error,
+                        error_kind = %error.kind(),
                         path,
                         "replica thread window failed; re-running on writer"
                     );
