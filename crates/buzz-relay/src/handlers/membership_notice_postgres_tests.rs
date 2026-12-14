@@ -227,6 +227,46 @@ pub(crate) async fn at_receipt<T>(
 
 #[tokio::test]
 #[ignore = "requires Postgres and Redis"]
+async fn unarchive_reaches_the_owner_in_the_same_second_as_channel_creation() {
+    let (state, tenant) = fixture().await;
+    let owner = Keys::generate();
+    let mut rx = subscribe_notices(&state, &tenant, &owner);
+    let mut barrier = notice_barrier::install(&owner.public_key().to_bytes());
+    barrier.pin_created_at(nostr::Timestamp::now().as_secs());
+
+    let restore = async {
+        let channel = create_channel(&state, &tenant, &owner, &[])
+            .await
+            .to_string();
+        for archived in ["true", "false"] {
+            publish(
+                &state,
+                &tenant,
+                &owner,
+                9002,
+                &[&["h", &channel], &["archived", archived]],
+            )
+            .await;
+        }
+        channel
+    };
+    let release_notices = async {
+        for _ in 0..2 {
+            at_receipt(&mut barrier, async |_| {}).await;
+        }
+    };
+    let (channel, ()) = tokio::join!(restore, release_notices);
+    let delivered = live_notices(&mut rx);
+    assert_eq!(delivered.len(), 2, "creation and restore must both fan out");
+    for (kind, h, _) in &delivered {
+        assert_eq!(*kind, u64::from(KIND_MEMBER_ADDED_NOTIFICATION));
+        assert_eq!(h, &channel);
+    }
+    assert_ne!(delivered[0].2, delivered[1].2);
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres and Redis"]
 async fn channel_delete_notifies_every_member_after_cleanup() {
     let (state, tenant) = fixture().await;
     let owner = Keys::generate();
