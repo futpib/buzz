@@ -233,6 +233,7 @@ export class RelayConnection {
             // Queries share one ordered socket: a large page can delay another
             // query's first frame. Verified progress keeps both idle timers
             // alive, while each query retains its fixed total deadline.
+            this.queryQueue.noteProgress();
             for (const listener of this.queryProgressListeners) listener();
           }
           if (events.size > MAX_QUERY_EVENTS) {

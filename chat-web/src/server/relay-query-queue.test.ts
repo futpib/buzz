@@ -33,7 +33,7 @@ test("relay queries cap concurrency, preserve FIFO order, and release failed slo
 });
 
 test("queued relay work has a deadline and closes without starting on a dead socket", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const queue = new RelayQueryQueue();
   let release: () => void = () => {};
   const hold = new Promise<void>((resolve) => {
@@ -58,4 +58,41 @@ test("queued relay work has a deadline and closes without starting on a dead soc
   );
   release();
   await Promise.all(active);
+});
+
+test("releasing a slot extends the idle wait but progress cannot extend the total deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const queue = new RelayQueryQueue();
+  const hold = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<void>();
+  const tasks = [
+    queue.run(() => first.promise),
+    queue.run(() => hold.promise),
+    queue.run(() => hold.promise),
+  ];
+  let timedOut = false;
+  const expired = assert
+    .rejects(
+      queue.run(async () => assert.fail("expired work started")),
+      /queue timed out/,
+    )
+    .then(() => {
+      timedOut = true;
+    });
+  t.mock.timers.tick(25_000);
+  first.resolve();
+  await settle();
+  t.mock.timers.tick(10_000);
+  const next = queue.run(async () => "started");
+  for (let i = 0; i < 3; i++) {
+    queue.noteProgress();
+    t.mock.timers.tick(18_000);
+  }
+  await settle();
+  assert.equal(timedOut, false);
+  t.mock.timers.tick(1_000);
+  await expired;
+  hold.resolve();
+  await Promise.all(tasks);
+  assert.equal(await next, "started");
 });

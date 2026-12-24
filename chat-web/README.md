@@ -66,8 +66,11 @@ Expired sessions renew through the saved browser signer before retrying.
 The complete Threads refresh has a 60-second deadline to accommodate its
 multi-query history projection; other view refreshes use 30 seconds. Relay
 history queries share a two-request concurrency limit per connection, with
-bounded queue capacity/wait and a 15-second active-query deadline. Socket closure
-rejects active and queued work immediately. Verified-event memoization is also
+a bounded queue. Verified events keep active reads and queued work alive.
+A free slot also counts as progress for the queue. Active reads time out after
+15 seconds without progress or 60 seconds total. Queued reads time out after
+30 seconds without progress or 90 seconds total. Socket closure rejects active
+and queued work immediately. Verified-event memoization is also
 shared across server bundles.
 Activity uses authoritative live snapshots after subscription catch-up and on
 changes, with retry backoff and a 60-second HTTP fallback. Older HTTP responses

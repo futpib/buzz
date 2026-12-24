@@ -124,7 +124,7 @@ test("history queries allow verified progress but bound silence, duplicates, and
     value: FakeSocket,
   });
   process.env.BUZZ_RELAY_URL = "wss://relay.test";
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   let relay: RelayConnection | undefined;
   const secret = new Uint8Array(32).fill(1);
   const events = Array.from({ length: 4 }, (_, index) =>
@@ -140,6 +140,7 @@ test("history queries allow verified progress but bound silence, duplicates, and
     socket.mode = "hold";
     const progressing = relay.query([{ kinds: [9] }]);
     const behindHistory = relay.query([{ kinds: [40004] }]);
+    const queuedThread = relay.query([{ ids: [events[2].id] }]);
     await new Promise((resolve) => setImmediate(resolve));
     const [subscription, delayedSubscription] = socket.requests.slice(-2);
     t.mock.timers.tick(14_000);
@@ -151,6 +152,12 @@ test("history queries allow verified progress but bound silence, duplicates, and
     socket.frame(["EOSE", delayedSubscription]);
     assert.deepEqual(await progressing, events.slice(0, 2));
     assert.deepEqual(await behindHistory, []);
+    await new Promise((resolve) => setImmediate(resolve));
+    const threadSubscription = socket.requests.at(-1);
+    assert.notEqual(threadSubscription, delayedSubscription);
+    socket.frame(["EVENT", threadSubscription, events[2]]);
+    socket.frame(["EOSE", threadSubscription]);
+    assert.deepEqual(await queuedThread, [events[2]]);
 
     const quiet = relay.query([{ kinds: [9] }]);
     const quietRejected = assert.rejects(quiet, /Relay query timed out/);
