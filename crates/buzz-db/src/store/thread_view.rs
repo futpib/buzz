@@ -13,9 +13,8 @@ use uuid::Uuid;
 use buzz_datastore_tracing::datastore_span;
 
 use crate::{
-    error::Result, event::row_to_stored_event, observability, route_proof::ChannelScoped,
-    thread::ThreadSummary, Db, DbError, ReadSession, ReadSessionInner, RouteDecision,
-    RoutePredicate, Scope,
+    error::Result, event::row_to_stored_event, observability, thread::ThreadSummary, Db, DbError,
+    ReadSession, ReadSessionInner, RouteDecision, RoutePredicate, Scope,
 };
 
 /// One retained reply in a newest-first thread window.
@@ -264,13 +263,7 @@ impl Db {
         } else {
             "thread_window_head"
         };
-        let predicate = match &query.cursor {
-            Some((upper, _)) => RoutePredicate::Covered {
-                upper: *upper,
-                proof: ChannelScoped::from_channel_id(query.channel_id),
-            },
-            None => RoutePredicate::Bounded,
-        };
+        let predicate = RoutePredicate::from_channel_cursor(community, channel, &query.cursor);
         if let RouteDecision::Replica(mut tx, _entry, reason) = self
             .route_read(
                 path,
