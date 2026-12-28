@@ -106,10 +106,14 @@ and archival against a temporary isolated Redis container, then cleans it up.
 
 ## Always-on agents
 
-The four Buzz ACP bridges are installed from the tracked launcher and systemd
+The four base Buzz ACP bridges are installed from the tracked launcher and systemd
 units in this directory. Their shared host-specific settings live outside Git
-at `~/.config/buzz-slopd-agent/bridge.env`; agent identities remain in their
+at `~/.config/buzz-slopd-agent/bridge.env`. Agent identities remain in their
 respective `~/.config/buzz-slopd*-agent/` directories.
+
+In the isolated slopd configuration, the Claude account uses
+`--model claude-opus-5-6`. Grok follows the CLI default, currently
+`grok-4.6`. Each requires its own active login.
 
 On first use, generate the ignored config template:
 
@@ -162,28 +166,37 @@ When `--channel` is used, it is briefly passed to the Buzz CLI in the child
 process environment so the owner can sign the membership event; it is still
 never written to disk or put in a process argument.
 
-Available agent and coordinator 512px profile images are kept in
+The 512px profile images for the agents and coordinator live in
 `agent-avatars/`. They use the official Codex and Claude Code Marketplace
 icons, OpenCode's production desktop icon, and Grok's official product icon,
 resized on a common canvas. The Buzz coordinator uses
-original artwork. The four named Codex presets use original sun and star
-avatars with `M` or `X` effort badges. Their published kind-0 profiles point
+original artwork. The five named Codex presets use sun and star
+avatars with `M`, `X` or `P` effort badges. Their published kind-0 profiles point
 at authenticated Blossom copies on this Buzz relay.
 
 ### Named Codex presets
 
-The existing machine owner can provision four independent identities:
-`slopd-codex-sol-medium`, `slopd-codex-sol-xhigh`,
-`slopd-codex-astra-medium`, and `slopd-codex-astra-xhigh`.
-Sol pins `gpt-6-sol`; Astra pins `gpt-6-astra`. Each pins its named reasoning
-effort in the launch arguments, independently of the shared Codex config.
+The machine owner can provision five independent identities. The preset
+name selects the model and reasoning effort even when the shared Codex
+configuration has different defaults.
+
+- `slopd-codex-sol-medium` and `slopd-codex-sol-xhigh` use `gpt-6.2-sol`.
+- `slopd-codex-astra-medium`, `slopd-codex-astra-xhigh` and
+  `slopd-codex-astra-persistent` use `gpt-6.3-astra`.
+
+Mention `@slopd-codex-astra-persistent` for long-running tasks. The
+instance's systemd drop-in allows a 24-hour turn in slopd-acp and gives
+Buzz five more minutes to finish cleanup. The usual idle pane eviction and
+thread isolation still apply between turns.
 
 ```bash
 ./deploy/private-host/install-codex-presets.sh --channel CHANNEL_UUID --start
 ```
 
-Repeat `--channel` for additional channels. This requires the existing bridge,
-machine owner, auth signer, and `accounts.codex` slopd configuration. The machine
+Repeat `--channel` for additional channels. Omit it when refreshing profiles
+and launching bridges without changing channel membership. The installer
+uses the existing bridge, machine owner, auth signer, `jq`, Blossom uploads
+and the `accounts.codex` slopd configuration. The machine
 owner must have permission to add bots to the selected channels, and the
 coordinator's `BUZZ_OWNER_PUBKEYS` must include the machine pubkey (as for Z.AI).
 The bridges allow the human listed in `buzz-machine/public.env` and the
@@ -191,11 +204,20 @@ coordinator to prompt them.
 
 The installer preserves the original slopd config in
 `config.toml.before-codex-presets`, retains existing identities on repeat runs,
-and manages only its marked four-account block. Accounts share the existing
-Codex login/config directory while maintaining separate sessions and Buzz
-identities. The systemd instances are `buzz-slopd-codex@sol-medium.service`, etc.
-It reloads slopd with SIGHUP and enables/starts the new bridges; it does not
-restart the original bridge, shared daemon, or already-running presets.
+and rewrites only its marked block. If `account_pools.codex` exists, it creates
+matching preset pools in the same order, preserving each login's config
+directory. To use them, set `Environment=BUZZ_AGENT_ACCOUNT_POOL=codex-%i`
+in a `[Service]` drop-in for `buzz-slopd-codex@.service`. The installer refuses
+to replace accounts or pools defined outside its block. On hosts with manual
+preset pools, back up the file and move those redundant definitions out of
+the config before installing. Keep the base accounts and `account_pools.codex`.
+
+Set the model on each base `codex` account separately for the default
+bridge and any coordinator using that pool, for example
+`--model gpt-6.3-astra -c 'model_reasoning_effort="high"'`.
+The installer reloads slopd with SIGHUP for future launches.
+`--start` enables and starts the preset instances without restarting
+the shared daemon or existing bridges. Running panes keep their launch settings.
 Check `slopctl --socket "$XDG_RUNTIME_DIR/slopd-buzz-agent/slopd.sock" status`
 and the slopd journal after installation for successful config reload.
 
@@ -250,9 +272,14 @@ supplies bounded thread context to the judge; the judge does not investigate or
 call tools. Failed replies receive corrective steering addressed to their
 author agent.
 
+The `buzz-slopd-opencode-agent.service` bridge passes a per-process OpenCode
+configuration to its slopd panes. It selects `zai-coding-plan/glm-5.4` for
+messages and `zai-coding-plan/glm-5.3-flash` for titles. This leaves the
+operator's OpenCode configuration unchanged.
+
 The optional `buzz-zai-agent.service` uses the same launcher and identity
 plumbing but connects Buzz directly to `opencode acp`, without slopd. It pins
-OpenCode to the flagship `zai-coding-plan/glm-5.2` model at max reasoning effort
+OpenCode to the flagship `zai-coding-plan/glm-5.4` model at max reasoning effort
 and requires a Z.AI Coding Plan credential in OpenCode's normal credential
 store. Provision only this agent with:
 
@@ -262,7 +289,7 @@ opencode auth login --provider zai-coding-plan
 ~/.local/libexec/sign-slopd-agents \
   --agent zai \
   --channel CHANNEL_UUID \
-  --profile 'Z.AI GLM-5.2 Max' \
+  --profile 'Z.AI GLM-5.4 Max' \
   --about 'Z.AI Coding Plan via OpenCode ACP' \
   --restart
 systemctl --user enable buzz-zai-agent.service

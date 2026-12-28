@@ -84,14 +84,14 @@ direct_output="$(
     BUZZ_AGENT_OWNER=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc \
     BUZZ_AGENT_COMMAND=/usr/bin/opencode \
     BUZZ_AGENT_ARGS=acp,--pure \
-    BUZZ_AGENT_SESSION_TITLE='z.ai glm-5.2 max' \
+    BUZZ_AGENT_SESSION_TITLE='z.ai glm-5.4 max' \
     "${launcher}"
 )"
 for expected in \
   '--agent-command /usr/bin/opencode' \
   '--agent-args=acp,--pure' \
   '--session-policy thread' \
-  '--session-title z.ai glm-5.2 max'
+  '--session-title z.ai glm-5.4 max'
 do
   if [[ "${direct_output}" != *"${expected}"* ]]; then
     echo "direct launcher output is missing: ${expected}" >&2
@@ -109,7 +109,7 @@ allowlist_output="$(
     BUZZ_AGENT_RESPOND_TO=allowlist \
     BUZZ_AGENT_RESPOND_TO_ALLOWLIST=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd \
     BUZZ_ACP_SESSION_POLICY=channel \
-    BUZZ_AGENT_SESSION_TITLE='z.ai glm-5.2 max' \
+    BUZZ_AGENT_SESSION_TITLE='z.ai glm-5.4 max' \
     "${launcher}"
 )"
 for expected in \
@@ -135,7 +135,7 @@ router_output="$(
     BUZZ_AGENT_RESPOND_TO=allowlist \
     BUZZ_AGENT_RESPOND_TO_ALLOWLIST="${router_existing}" \
     BUZZ_COORDINATOR_BOT_PUBKEY="${router_bot}" \
-    BUZZ_AGENT_SESSION_TITLE='z.ai glm-5.2 max' \
+    BUZZ_AGENT_SESSION_TITLE='z.ai glm-5.4 max' \
     "${launcher}"
 )"
 for expected in \
@@ -148,9 +148,9 @@ do
   fi
 done
 
-if ! rg -q 'glm-5\.2.*variant.*max.*reasoningEffort.*max' \
+if ! rg -q 'glm-5\.4.*variant.*max.*reasoningEffort.*max' \
   "${deployment_dir}/systemd/buzz-zai-agent.service"; then
-  echo "buzz-zai-agent.service is not pinned to GLM-5.2 max effort" >&2
+  echo "buzz-zai-agent.service is not pinned to GLM-5.4 max effort" >&2
   exit 1
 fi
 
@@ -290,24 +290,55 @@ if [[ -d "${wrong_auth_config_dir}" ]] &&
   exit 1
 fi
 
-# Exercise each preset through the real installed signer and PEM identity path.
-install -Dm700 "${launcher}" "${installed_libexec}/buzz-slopd-agent"
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp256k1 \
-  -out "${tmp_dir}/preset-identity.pem" 2>/dev/null
-for model in sol astra; do
-  for effort in medium xhigh; do
-    account="codex-${model}-${effort}"
-    preset_home="${tmp_dir}/preset-home"
-    install -Dm600 "${tmp_dir}/preset-identity.pem" "${preset_home}/.config/buzz-slopd-${account}-agent/identity.pem"
-    env HOME="${preset_home}" \
-      BUZZ_AGENT_BRIDGE_CONFIG="${bridge_config}" \
-      BUZZ_AGENT_EXPECTED_OWNER="${pem_public_key}" \
-      BUZZ_AGENT_AUTH_CONFIG_DIR="${tmp_dir}/preset-auth" \
-      "${installed_libexec}/sign-slopd-agents" --agent "${account}" --owner-pem "${pem_file}"
-    test -s "${tmp_dir}/preset-auth/auth-${account}.env"
-  done
+# Run the installer twice with a real machine signer and isolated CLI and systemd.
+preset_home="${tmp_dir}/preset-home"
+config="${preset_home}/.config"
+mkdir -p "${preset_home}/bin" "${config}/"{buzz-slopd-agent,slopd-buzz-agent}
+install -Dm700 "${signer}" "${preset_home}/.local/libexec/buzz-compute-auth-tag"
+install -Dm600 "${pem_file}" "${config}/buzz-machine/identity.pem"
+echo "BUZZ_AGENT_OWNER=${pem_public_key}" >"${config}/buzz-machine/public.env"
+printf 'BUZZ_CLI_BIN=%s/bin/buzz\nBUZZ_RELAY_URL=https://example.org\n' "${preset_home}" \
+  >"${config}/buzz-slopd-agent/bridge.env"
+printf '[accounts.codex]\nexecutable = "codex"\n' >"${config}/slopd-buzz-agent/config.toml"
+cat >"${preset_home}/bin/buzz" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+if [[ "$1 $2" == 'upload file' ]]; then
+  test -s "$4"
+  printf '{"url":"https://example.org/%s"}\n' "${4##*/}"
+elif [[ "$1 $2" == 'users set-profile' && -n "${BUZZ_AUTH_TAG:-}" ]]; then
+  echo "$*" >>"${HOME}/profiles"
+else
+  exit 1
+fi
+EOF
+cat >"${preset_home}/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"${HOME}/services"
+EOF
+chmod +x "${preset_home}/bin/"*
+for run in 1 2; do
+  env -i HOME="${preset_home}" PATH="${preset_home}/bin:${PATH}" \
+    "${deployment_dir}/install-codex-presets.sh" --start
+  sha256sum "${config}"/buzz-slopd-codex-*-agent/identity.pem >"${preset_home}/identities-${run}"
 done
+cmp "${preset_home}/identities-1" "${preset_home}/identities-2"
+test "$(cut -d' ' -f1 "${preset_home}/identities-1" | sort -u | wc -l)" -eq 5
+test "$(wc -l <"${preset_home}/profiles")" -eq 10
+for preset in sol-medium sol-xhigh astra-medium astra-xhigh astra-persistent; do
+  account="codex-${preset}"
+  model=gpt-6.3-astra
+  if [[ "${preset}" == sol-* ]]; then model=gpt-6.2-sol; fi
+  test "$(stat -c '%a' "${config}/buzz-slopd-agent/auth-${account}.env")" = 600
+  grep -F -- "--name slopd-${account} " "${preset_home}/profiles" |
+    grep -F -- "${model}, ${preset#*-} reasoning" | grep -Fq -- "--avatar https://example.org/slopd-${account}.png"
+  grep -Fq "buzz-slopd-codex@${preset}.service" "${preset_home}/services"
+done
+test -s "${config}/systemd/user/buzz-slopd-codex@astra-persistent.service.d/timeouts.conf"
+grep -Fq -- '--signal=HUP slopd-buzz-agent.service' "${preset_home}/services"
+if grep -q 'restart' "${preset_home}/services"; then exit 1; fi
 
 python3 "${repo_root}/scripts/test-codex-presets.py"
+python3 "${repo_root}/scripts/test-slopd-agent-pools.py"
 
 echo "slopd agent deployment checks passed"

@@ -30,7 +30,7 @@ BUZZ_AGENT_OWNER, and writes one NIP-OA auth-tag environment file per agent.
 The nsec is never written to disk or passed as a command-line argument.
 
   --agent NAME    Sign only this agent (codex, opencode, claude, grok, zai, or
-                  codex-{sol,astra}-{medium,xhigh}).
+                  codex-{sol,astra}-{medium,xhigh} or codex-astra-persistent).
                   May be repeated. The default is the four slopd agents.
   --channel UUID  Add the selected agent to this channel with role bot.
                   May be repeated and requires exactly one --agent.
@@ -125,7 +125,7 @@ fi
 for account in "${requested_accounts[@]}"; do
   case "${account}" in
     codex | opencode | claude | grok | zai | \
-      codex-sol-medium | codex-sol-xhigh | codex-astra-medium | codex-astra-xhigh) ;;
+      codex-sol-medium | codex-sol-xhigh | codex-astra-medium | codex-astra-xhigh | codex-astra-persistent) ;;
     *)
       echo "Unsupported agent: ${account}" >&2
       exit 2

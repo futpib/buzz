@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -53,6 +54,38 @@ class AccountPoolTest(unittest.TestCase):
         result = self.launch(BUZZ_AGENT_ACCOUNT_POOL="codex,--backend,claude")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no commas", result.stderr)
+
+    def test_persistent_turn_fits_inside_bridge_deadline(self):
+        dropin = LAUNCHER.parent / "systemd/buzz-slopd-codex@astra-persistent.service.d/timeouts.conf"
+        env = dict(line.removeprefix("Environment=").split("=", 1)
+                   for line in dropin.read_text().splitlines() if line.startswith("Environment="))
+        result = self.launch(BUZZ_AGENT_ACCOUNT_POOL="codex-astra-persistent", **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--turn-timeout,86400", result.stdout)
+        self.assertGreaterEqual(int(env["BUZZ_ACP_IDLE_TIMEOUT"]), 86400)
+        self.assertGreater(int(env["BUZZ_ACP_MAX_TURN_DURATION"]), 86400)
+        self.assertNotIn("--turn-timeout", self.launch().stdout)
+        for value in ("0", "-1", "1,--backend,claude"):
+            self.assertNotEqual(self.launch(BUZZ_AGENT_TURN_TIMEOUT_SECS=value).returncode, 0)
+
+    def test_opencode_overrides_reach_only_the_intended_backend(self):
+        for service in ("slopd-opencode", "zai"):
+            unit = LAUNCHER.parent / f"systemd/buzz-{service}-agent.service"
+            line = next(line for line in unit.read_text().splitlines() if "OPENCODE_CONFIG_CONTENT=" in line)
+            content = shlex.split(line)[0].split("=", 2)[2]
+            config = json.loads(content)
+            self.assertEqual(config["model"], "zai-coding-plan/glm-5.4")
+            if service == "zai":
+                self.assertEqual(config["small_model"], config["model"])
+                self.assertEqual(config["agent"]["build"], {"model": config["model"], "variant": "max"})
+                settings = config["provider"]["zai-coding-plan"]["models"]["glm-5.4"]
+                self.assertEqual(settings["options"]["reasoningEffort"], "max")
+            else:
+                self.assertEqual(config["small_model"], "zai-coding-plan/glm-5.3-flash")
+                for backend in ("opencode", "codex"):
+                    result = self.launch(BUZZ_AGENT_BACKEND=backend, OPENCODE_CONFIG_CONTENT=content)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual("--inherit-env,OPENCODE_CONFIG_CONTENT" in result.stdout, backend == "opencode")
 
 
 if __name__ == "__main__":

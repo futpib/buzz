@@ -10,7 +10,7 @@ limits total CPU time to 160% (1.6 logical CPUs, approximately 10% of this
 16-thread host) and memory to 6656 MiB including VMM overhead. These are caps;
 idle CPU and disk usage are lower. The guest kernel is independent of the host.
 
-Only `slopd-codex-sol-medium` is configured, using `gpt-6-sol` with medium
+Only `slopd-codex-sol-medium` is configured, using `gpt-6.2-sol` with medium
 reasoning. Buzz's coordinator, judge and emoji worker use that same account.
 The agent has two concurrent ACP sessions; judge and emoji sessions are
 additional. PostgreSQL, Redis, MinIO, pairing and the web app live in the guest.

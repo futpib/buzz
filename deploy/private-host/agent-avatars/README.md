@@ -6,9 +6,10 @@ These profile images are first-party product assets:
   coordinator, depicting a small robot between two linked reply arcs.
 - `slopd-codex.png`: the default icon from OpenAI's official Codex VS Code
   extension, version `26.5727.40816`.
-- `slopd-codex-{sol,astra}-{medium,xhigh}.svg` and matching PNG files:
-  original geometric preset avatars. Sol uses a sun, Astra uses a star;
-  the badge shows `M` or `X` for reasoning effort. The SVG files are the
+- `slopd-codex-{sol,astra}-{medium,xhigh}.svg`,
+  `slopd-codex-astra-persistent.svg` and matching PNG files are original
+  preset avatars. Sol uses a sun and Astra uses a star. The badge shows
+  `M`, `X` or `P` for reasoning effort. The SVG files are the
   editable sources and the PNG files are 512x512 Buzz profile images.
 - `slopd-opencode.png`: OpenCode's production desktop icon from upstream commit
   `19231fce4b70aa5f7894a0a0eb20ff29bd417db5`.

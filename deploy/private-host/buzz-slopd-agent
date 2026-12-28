@@ -144,6 +144,16 @@ else
   fi
   agent_command="${SLOPD_ACP_BIN}"
   agent_args="--socket,${slopd_socket},${account_flag},${account_name},--backend,${BUZZ_AGENT_BACKEND},--session-scope,${session_scope},--idle-timeout,${idle_timeout},--session-retention,${session_retention},--lease-ttl,${lease_ttl},--handoff-grace,${handoff_grace},--orphan-policy,kill,--inherit-env,BUZZ_PRIVATE_KEY,--inherit-env,BUZZ_RELAY_URL,--inherit-env,BUZZ_AUTH_TAG,--inherit-env,BUZZ_API_TOKEN"
+  if [[ -n "${BUZZ_AGENT_TURN_TIMEOUT_SECS:-}" ]]; then
+    if [[ ! "${BUZZ_AGENT_TURN_TIMEOUT_SECS}" =~ ^[1-9][0-9]*$ ]]; then
+      echo "buzz-slopd-agent: BUZZ_AGENT_TURN_TIMEOUT_SECS must be a positive integer" >&2
+      exit 1
+    fi
+    agent_args+=",--turn-timeout,${BUZZ_AGENT_TURN_TIMEOUT_SECS}"
+  fi
+  if [[ "${BUZZ_AGENT_BACKEND}" == opencode && -n "${OPENCODE_CONFIG_CONTENT:-}" ]]; then
+    agent_args+=",--inherit-env,OPENCODE_CONFIG_CONTENT"
+  fi
 fi
 
 buzz_args=(

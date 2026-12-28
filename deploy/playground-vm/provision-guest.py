@@ -107,7 +107,7 @@ if not (B / 'config/admin.env').exists():
         'BUZZ_JUDGE_MAX_DURATION': '600', 'BUZZ_EMOJI_REACTOR_ENABLED': 'true',
     })
 
-write(H / '.codex/config.toml', 'model = "gpt-6-sol"\nmodel_reasoning_effort = "medium"\ncheck_for_update_on_startup = false\n[projects."/opt/buzz/home"]\ntrust_level = "trusted"\n[projects."/opt/buzz/code/buzz"]\ntrust_level = "trusted"\n')
+write(H / '.codex/config.toml', 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\ncheck_for_update_on_startup = false\n[projects."/opt/buzz/home"]\ntrust_level = "trusted"\n[projects."/opt/buzz/code/buzz"]\ntrust_level = "trusted"\n')
 if not (B / 'config/wg-playground.conf').exists():
     key = run('wg', 'genkey', capture_output=True).stdout.strip()
     pub = run('wg', 'pubkey', input=key, capture_output=True).stdout.strip()
