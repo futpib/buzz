@@ -145,6 +145,12 @@ export BUZZ_EMOJI_REACTOR_ENABLED=true
 cargo run -p buzz-coordinator-bot
 ```
 
+The judge and emoji reactor run separate ACP processes. In
+`BUZZ_JUDGE_AGENT_ARGS`, the coordinator expands `{worker}` to `judge` or
+`emoji`. With slopd, append `,--session-scope,buzz-coordinator-{worker}`
+to the existing argument list so both workers can use the same model pool
+without taking over each other's sessions.
+
 Omit `BUZZ_CHANNEL_IDS` to discover and watch every channel the bot can access.
 Membership notifications refresh the channel list immediately. A five-minute
 safety check keeps the current subscriptions live when the accessible set is

@@ -531,6 +531,13 @@ fn parse_channel_default_agents() -> Result<HashMap<Uuid, PublicKey>> {
 }
 
 impl JudgeConfig {
+    fn worker_args(&self, worker: &str) -> Vec<String> {
+        self.args
+            .iter()
+            .map(|arg| arg.replace("{worker}", worker))
+            .collect()
+    }
+
     fn from_env() -> Result<Option<Self>> {
         if !env_bool("BUZZ_JUDGE_ENABLED", false)? {
             return Ok(None);
@@ -1806,7 +1813,7 @@ async fn request_emoji(
                 Duration::from_secs(60),
                 PersistentAcpSession::spawn(
                     &config.command,
-                    &config.args,
+                    &config.worker_args("emoji"),
                     &config.cwd,
                     Some("Buzz emoji reactor"),
                 ),
@@ -1942,7 +1949,7 @@ async fn request_judge_prompt(
                 Duration::from_secs(60),
                 PersistentAcpSession::spawn(
                     &config.command,
-                    &config.args,
+                    &config.worker_args("judge"),
                     &config.cwd,
                     Some("Buzz coordinator judge"),
                 ),
@@ -4206,6 +4213,30 @@ mod tests {
     mod routing_context;
     mod status;
     use super::*;
+
+    #[test]
+    fn coordinator_workers_share_a_model_pool_but_have_distinct_session_scopes() {
+        let config = JudgeConfig {
+            command: "slopd-acp".into(),
+            args: [
+                "--account-pool",
+                "codex",
+                "--session-scope",
+                "buzz-coordinator-{worker}",
+            ]
+            .map(String::from)
+            .into(),
+            cwd: "/work".into(),
+            idle_timeout: Duration::from_secs(120),
+            max_duration: Duration::from_secs(600),
+            max_context_chars: 200_000,
+        };
+        for worker in ["judge", "emoji"] {
+            let args = config.worker_args(worker);
+            assert_eq!(&args[..3], ["--account-pool", "codex", "--session-scope"]);
+            assert_eq!(args[3], format!("buzz-coordinator-{worker}"));
+        }
+    }
 
     fn auth_tag(owner: &Keys, agent: &Keys) -> Tag {
         let json = buzz_sdk::nip_oa::compute_auth_tag(owner, &agent.public_key(), "").unwrap();

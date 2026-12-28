@@ -102,7 +102,7 @@ if not (B / 'config/admin.env').exists():
         'BUZZ_AUTH_TAG': tags['coordinator'], 'BUZZ_OWNER_PUBKEYS': owner_pub,
         'BUZZ_DEFAULT_AGENT_PUBKEY': agent_pub, 'BUZZ_JUDGE_ENABLED': 'true',
         'BUZZ_JUDGE_AGENT_COMMAND': '/opt/buzz/bin/slopd-acp',
-        'BUZZ_JUDGE_AGENT_ARGS': '--socket,/opt/buzz/home/run/slopd.sock,--account,slopd-codex-sol-medium,--backend,codex',
+        'BUZZ_JUDGE_AGENT_ARGS': '--socket,/opt/buzz/home/run/slopd.sock,--account,slopd-codex-sol-medium,--backend,codex,--session-scope,buzz-coordinator-{worker}',
         'BUZZ_JUDGE_CWD': '/opt/buzz/home', 'BUZZ_JUDGE_IDLE_TIMEOUT': '120',
         'BUZZ_JUDGE_MAX_DURATION': '600', 'BUZZ_EMOJI_REACTOR_ENABLED': 'true',
     })

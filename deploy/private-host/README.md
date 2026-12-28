@@ -272,6 +272,12 @@ supplies bounded thread context to the judge; the judge does not investigate or
 call tools. Failed replies receive corrective steering addressed to their
 author agent.
 
+The installer gives the two slopd workers distinct session scopes. If you
+already have a custom `~/.config/buzz-coordinator-bot/judge.env`, include
+`--session-scope,buzz-coordinator-{worker}` in the comma-separated
+`BUZZ_JUDGE_AGENT_ARGS` and restart the coordinator. This preserves the
+selected account pool and lets both workers renew their leases independently.
+
 The `buzz-slopd-opencode-agent.service` bridge passes a per-process OpenCode
 configuration to its slopd panes. It selects `zai-coding-plan/glm-5.4` for
 messages and `zai-coding-plan/glm-5.3-flash` for titles. This leaves the

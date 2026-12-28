@@ -206,7 +206,7 @@ if [[ "${judge}" == true ]]; then
   printf '%s\n' \
     'BUZZ_JUDGE_ENABLED=true' \
     "BUZZ_JUDGE_AGENT_COMMAND='${SLOPD_ACP_BIN}'" \
-    "BUZZ_JUDGE_AGENT_ARGS='--socket,${slopd_socket},--account,${judge_account},--backend,${judge_backend}'" \
+    "BUZZ_JUDGE_AGENT_ARGS='--socket,${slopd_socket},--account,${judge_account},--backend,${judge_backend},--session-scope,buzz-coordinator-{worker}'" \
     >"${temporary_judge}"
   chmod 600 "${temporary_judge}"
   mv -f "${temporary_judge}" "${judge_file}"
